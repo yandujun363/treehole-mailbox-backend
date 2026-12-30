@@ -155,3 +155,35 @@ test('total mail size limit removes attachments and keeps text', async (t) => {
   assert.match(detail.text, /text body/);
   assert.doesNotMatch(storedRaw, /Content-Disposition: attachment/i);
 });
+
+test('raw body over the hard limit is rejected with 413', async (t) => {
+  const root = makeRoot(t);
+  const config = loadConfig({
+    TREEHOLE_DATA_DIR: root,
+    TREEHOLE_INGEST_TOKEN: '',
+    TREEHOLE_READ_TOKEN: '',
+    TREEHOLE_CATEGORIES: 'tech',
+    TREEHOLE_MAX_RAW_BYTES: '100',
+  });
+  ensureDataDirs(config);
+  const db = openDatabase(config.dbPath);
+  t.after(() => db.close());
+  const store = new Store(db);
+  store.seedCategories(config.categories);
+  const storage = new Storage(config.dataDir);
+  storage.ensure();
+  const ingestor = new Ingestor({ config, store, storage, logger: silentLogger });
+  const server = http.createServer(
+    createApp({ config, store, storage, ingestor, logger: silentLogger }),
+  );
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const base = `http://127.0.0.1:${server.address().port}`;
+
+  const response = await fetch(`${base}/api/v1/ingest`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'message/rfc822' },
+    body: 'x'.repeat(200),
+  });
+  assert.equal(response.status, 413);
+});
