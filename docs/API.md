@@ -191,9 +191,15 @@ X-Category: tech
 { "read": true, "starred": false }
 ```
 
-### `DELETE /api/v1/mailboxes/:mailboxId/emails/:emailId`
+### `POST /api/v1/mailboxes/:mailboxId/emails/:emailId/archive`
 
-软删除（设置 `deleted_at`），返回 `204`。文件保留。
+归档。设置 `archived_at`，返回 `204`。归档邮件会从列表、分类计数以及详情/raw/headers/附件接口中隐藏，但 `.eml` 文件和索引记录都保留。
+
+### `POST /api/v1/mailboxes/:mailboxId/emails/:emailId/unarchive`
+
+取消归档，返回 `204`。
+
+本后端不提供邮件 `DELETE` 接口；直接调用会返回 `405`。
 
 ### `GET /api/v1/mailboxes/:mailboxId/emails/:emailId/raw`
 
@@ -201,7 +207,7 @@ X-Category: tech
 
 ### `GET /api/v1/mailboxes/:mailboxId/emails/:emailId/headers`
 
-返回适合 OBS 页面使用的头信息：
+返回完整邮件头信息：
 
 ```json
 {

@@ -191,7 +191,7 @@ test('ingest, index, read, deduplicate and route unknown categories', async (t) 
   assert.equal(uncategorized.emails[0].requested_category, 'does-not-exist');
   assert.equal(fs.existsSync(path.join(root, 'mail', 'does-not-exist')), false);
 
-  // Read flag update and soft delete.
+  // Read flag update, archive (hide) and unarchive.
   const put = await fetch(`${base}/api/v1/mailboxes/treehole/emails/${email.id}`, {
     method: 'PUT',
     headers: {
@@ -205,12 +205,34 @@ test('ingest, index, read, deduplicate and route unknown categories', async (t) 
   assert.equal(updated.read, true);
   assert.equal(updated.starred, true);
 
+  const archive = await fetch(`${base}/api/v1/mailboxes/treehole/emails/${email.id}/archive`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${READ_TOKEN}` },
+  });
+  assert.equal(archive.status, 204);
+  assert.equal((await list('tech')).totalCount, 0);
+  assert.equal(
+    (
+      await fetch(`${base}/api/v1/mailboxes/treehole/emails/${email.id}`, {
+        headers: { Authorization: `Bearer ${READ_TOKEN}` },
+      })
+    ).status,
+    404,
+  );
+
+  const unarchive = await fetch(`${base}/api/v1/mailboxes/treehole/emails/${email.id}/unarchive`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${READ_TOKEN}` },
+  });
+  assert.equal(unarchive.status, 204);
+  assert.equal((await list('tech')).totalCount, 1);
+
+  // True deletion is intentionally not exposed.
   const del = await fetch(`${base}/api/v1/mailboxes/treehole/emails/${email.id}`, {
     method: 'DELETE',
     headers: { Authorization: `Bearer ${READ_TOKEN}` },
   });
-  assert.equal(del.status, 204);
-  assert.equal((await list('tech')).totalCount, 0);
+  assert.equal(del.status, 405);
 });
 
 test('category management validates names and refuses to remove a non-empty category', async (t) => {

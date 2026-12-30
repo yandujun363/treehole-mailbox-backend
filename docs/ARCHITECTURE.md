@@ -118,6 +118,14 @@ CREATE UNIQUE INDEX idx_messages_content_category
 - 写入使用「同目录临时文件 + rename」保证原子性；
 - 日期目录使用接收时间的 UTC。
 
+## 归档
+
+- 通过 `POST .../archive` 设置 `archived_at`；
+- 归档邮件从列表、分类未读数、详情、raw、headers 和附件接口中全部隐藏；
+- 不删除 `.eml` 文件，也不删除索引记录；
+- 可通过 `POST .../unarchive` 恢复；
+- 不提供邮件 `DELETE` 接口。
+
 ## Worker 的职责
 
 Worker 是无状态转发器，不做持久化，也不解析 MIME：

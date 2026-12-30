@@ -57,12 +57,12 @@ export function createApp({ config, store, storage, ingestor, logger }) {
     requested_category: row.requested_category || null,
   });
 
-  const loadIndexedRow = (mailboxId, emailId, { includeDeleted = false } = {}) => {
+  const loadIndexedRow = (mailboxId, emailId, { includeArchived = false } = {}) => {
     const row = store.findById(emailId);
     if (!row) return null;
     if (row.mailbox_id !== mailboxId) return null;
     if (row.status !== 'indexed') return null;
-    if (row.deleted_at && !includeDeleted) return null;
+    if (row.archived_at && !includeArchived) return null;
     return row;
   };
 
@@ -295,14 +295,30 @@ export function createApp({ config, store, storage, ingestor, logger }) {
           return sendJson(res, 200, mapRow(fresh));
         }
 
-        if (method === 'DELETE') {
-          store.softDelete(emailId);
-          res.writeHead(204);
-          res.end();
-          return;
-        }
-
         return sendError(res, 405, 'method not allowed');
+      }
+
+      match = /^\/api\/v1\/mailboxes\/([^/]+)\/emails\/([^/]+)\/(archive|unarchive)$/.exec(
+        pathname,
+      );
+      if (match && method === 'POST') {
+        if (!authRead()) return;
+        const id = decodeURIComponent(match[1]);
+        const emailId = decodeURIComponent(match[2]);
+        const action = match[3];
+        if (id !== config.mailboxId) return sendError(res, 404, 'mailbox not found');
+        const row = store.findById(emailId);
+        if (!row || row.mailbox_id !== id || row.status !== 'indexed') {
+          return sendError(res, 404, 'email not found');
+        }
+        if (action === 'archive') {
+          if (!row.archived_at) store.archive(emailId);
+        } else if (row.archived_at) {
+          store.unarchive(emailId);
+        }
+        res.writeHead(204);
+        res.end();
+        return;
       }
 
       match = /^\/api\/v1\/mailboxes\/([^/]+)\/emails\/([^/]+)\/raw$/.exec(pathname);

@@ -151,11 +151,13 @@ data/
 | `GET` | `/api/v1/mailboxes/:id/folders` | 分类列表（含未读数） |
 | `GET` | `/api/v1/mailboxes/:id/emails` | 按分类分页列出邮件索引 |
 | `GET` | `/api/v1/mailboxes/:id/emails/:emailId` | 邮件详情（含渲染好的正文与附件元信息） |
+| `POST` | `/api/v1/mailboxes/:id/emails/:emailId/archive` | 归档（隐藏，不删除文件） |
+| `POST` | `/api/v1/mailboxes/:id/emails/:emailId/unarchive` | 取消归档 |
 | `GET` | `/api/v1/mailboxes/:id/emails/:emailId/raw` | 原始 `.eml` |
-| `GET` | `/api/v1/mailboxes/:id/emails/:emailId/headers` | 头信息 JSON（供 OBS 页面使用） |
+| `GET` | `/api/v1/mailboxes/:id/emails/:emailId/headers` | 完整邮件头 JSON（供外部工具/调试使用） |
 | `GET` | `/api/v1/mailboxes/:id/emails/:emailId/attachments/:attachmentId` | 附件内容 |
 
-项目**不提供**发信、草稿、回复/转发、线程等接口。
+项目**不提供**发信、草稿、回复/转发、线程和邮件删除接口；需要隐藏邮件时使用归档。归档文件仍保留在磁盘和索引中。
 
 ## Workers
 

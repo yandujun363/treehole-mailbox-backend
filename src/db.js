@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS messages (
   status TEXT NOT NULL DEFAULT 'pending',
   read INTEGER NOT NULL DEFAULT 0,
   starred INTEGER NOT NULL DEFAULT 0,
-  deleted_at INTEGER,
+  archived_at INTEGER,
   error TEXT,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
@@ -56,11 +56,11 @@ function escapeLike(value) {
   return String(value).replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
 
-function buildListFilter({ mailboxId, category, search, includeDeleted }) {
+function buildListFilter({ mailboxId, category, search, includeArchived }) {
   const where = ["mailbox_id = ?", "status = 'indexed'"];
   const params = [mailboxId];
 
-  if (!includeDeleted) where.push('deleted_at IS NULL');
+  if (!includeArchived) where.push('archived_at IS NULL');
   if (category && category !== 'inbox' && category !== 'all') {
     where.push('category = ?');
     params.push(category);
@@ -75,12 +75,28 @@ function buildListFilter({ mailboxId, category, search, includeDeleted }) {
   return { where: where.join(' AND '), params };
 }
 
+function migrateArchiveColumn(db) {
+  const columns = db
+    .prepare('PRAGMA table_info(messages)')
+    .all()
+    .map((column) => column.name);
+  if (!columns.includes('archived_at')) {
+    db.exec('ALTER TABLE messages ADD COLUMN archived_at INTEGER');
+    if (columns.includes('deleted_at')) {
+      db.exec(
+        'UPDATE messages SET archived_at = deleted_at WHERE deleted_at IS NOT NULL',
+      );
+    }
+  }
+}
+
 export function openDatabase(dbPath) {
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   const db = new DatabaseSync(dbPath);
   db.exec('PRAGMA journal_mode = WAL;');
   db.exec('PRAGMA synchronous = NORMAL;');
   db.exec(SCHEMA);
+  migrateArchiveColumn(db);
   return db;
 }
 
@@ -129,7 +145,7 @@ export class Store {
     return Number(
       this.db
         .prepare(
-          "SELECT COUNT(*) AS n FROM messages WHERE category = ? AND status = 'indexed' AND deleted_at IS NULL",
+          "SELECT COUNT(*) AS n FROM messages WHERE category = ? AND status = 'indexed' AND archived_at IS NULL",
         )
         .get(category).n,
     );
@@ -229,12 +245,12 @@ export class Store {
       .run(String(reason ?? 'unknown error').slice(0, 500), Date.now(), id);
   }
 
-  listMessages({ mailboxId, category, search, includeDeleted = false, limit = 25, offset = 0 }) {
+  listMessages({ mailboxId, category, search, includeArchived = false, limit = 25, offset = 0 }) {
     const { where, params } = buildListFilter({
       mailboxId,
       category,
       search,
-      includeDeleted,
+      includeArchived,
     });
     return this.db
       .prepare(
@@ -243,12 +259,12 @@ export class Store {
       .all(...params, limit, offset);
   }
 
-  countMessages({ mailboxId, category, search, includeDeleted = false }) {
+  countMessages({ mailboxId, category, search, includeArchived = false }) {
     const { where, params } = buildListFilter({
       mailboxId,
       category,
       search,
-      includeDeleted,
+      includeArchived,
     });
     return Number(
       this.db
@@ -264,7 +280,7 @@ export class Store {
                 COUNT(*) AS total,
                 SUM(CASE WHEN read = 0 THEN 1 ELSE 0 END) AS unread
            FROM messages
-          WHERE mailbox_id = ? AND status = 'indexed' AND deleted_at IS NULL
+          WHERE mailbox_id = ? AND status = 'indexed' AND archived_at IS NULL
           GROUP BY category`,
       )
       .all(mailboxId);
@@ -290,14 +306,24 @@ export class Store {
     return true;
   }
 
-  softDelete(id) {
+  archive(id) {
     const now = Date.now();
     return (
       this.db
         .prepare(
-          'UPDATE messages SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL',
+          'UPDATE messages SET archived_at = ?, updated_at = ? WHERE id = ? AND archived_at IS NULL',
         )
         .run(now, now, id).changes > 0
+    );
+  }
+
+  unarchive(id) {
+    return (
+      this.db
+        .prepare(
+          'UPDATE messages SET archived_at = NULL, updated_at = ? WHERE id = ? AND archived_at IS NOT NULL',
+        )
+        .run(Date.now(), id).changes > 0
     );
   }
 
