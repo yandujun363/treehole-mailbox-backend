@@ -21,6 +21,8 @@
 
 Workers 侧的示例见 [`examples/cloudflare-worker/`](examples/cloudflare-worker/README.md)。
 
+pm2 与 nginx 的部署步骤见 [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)。
+
 ## 架构
 
 ```
