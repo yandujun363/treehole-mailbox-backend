@@ -20,10 +20,9 @@
                      ▼
              treehole-mailbox-backend
    ┌─────────────────┼──────────────────┐
-   │ 同步：写 tmp 文件 + pending 索引     │
-   │ 返回 202                            │
+   │ 同步：插入 pending 索引后返回 202     │
    └─────────────────┼──────────────────┘
-                     │ 后台队列
+                     │ 后台：写 tmp 文件
                      ▼
         解析 MIME → 规范化内容哈希 → 去重
                      │
@@ -38,26 +37,27 @@
 
 | 状态 | 含义 |
 | --- | --- |
-| `pending` | 已写临时文件，待解析/落盘 |
+| `pending` | 已接收，待写临时文件/解析/落盘 |
 | `indexed` | 已写入 `.eml` 并完成索引，对外可见 |
 | `duplicate` | 内容重复，已跳过 |
 | `failed` | 解析或落盘失败，保留原因在 `error` |
 
-收稿同步阶段只做两件事：
+收稿同步阶段：
 
-1. 把原始字节写到 `tmp/<raw_sha256>.eml`；
-2. 插入 `pending` 行（`raw_hash` 唯一）。
+1. 计算 `raw_hash`，插入 `pending` 行（`raw_hash` 唯一）；
+2. 立即返回 `202`，临时文件写入和后续处理在后台执行。
 
-这样即使 Worker 的请求超时重试，第二次到达时 `raw_hash` 已经占位，不会重复入队。
+Worker 在完整 POST 到达后立刻拿到 `202`，不会因为磁盘写入或解析耗时触发 fetch 超时。如果 Worker 超时重试，第二次到达时 `raw_hash` 已经占位，不会重复入队。
 
 后台处理阶段：
 
-1. `postal-mime` 解析；
-2. 计算 `content_hash`；
-3. 检查同一分类下是否已有相同 `content_hash`；
-4. 原子写入 `mail/<category>/<yyyy>/<mm>/<content_hash>.eml`；
-5. 更新索引为 `indexed`；
-6. 删除临时文件。
+1. 写入 `tmp/<raw_sha256>.eml`；
+2. `postal-mime` 解析；
+3. 计算 `content_hash`；
+4. 检查同一分类下是否已有相同 `content_hash`；
+5. 原子写入 `mail/<category>/<yyyy>/<mm>/<content_hash>.eml`；
+6. 更新索引为 `indexed`；
+7. 删除临时文件。
 
 进程重启时，`pending` 行如果对应临时文件仍在，会重新入队；否则标记为 `failed`。
 

@@ -28,7 +28,7 @@ export class Ingestor {
     this.draining = false;
   }
 
-  async ingest({ raw, requestedCategory, mailboxId }) {
+  ingest({ raw, requestedCategory, mailboxId }) {
     const rawHash = sha256Hex(raw);
     const existing = this.store.findByRawHash(rawHash);
     if (existing) {
@@ -40,7 +40,6 @@ export class Ingestor {
     const id = crypto.randomUUID();
     const now = Date.now();
 
-    await this.storage.writeTemp(rawHash, raw);
     try {
       this.store.insertPending({
         id,
@@ -58,8 +57,26 @@ export class Ingestor {
       throw error;
     }
 
-    this.enqueue(id);
+    // The pending row and raw_hash unique constraint already occupy the dedup
+    // slot. Persisting the temporary file and parsing can safely happen after
+    // the HTTP response, so the Worker gets its 202 as soon as the full POST
+    // has been received.
+    this.persistAndProcess(id, rawHash, raw);
     return { id, duplicate: false, status: 'pending' };
+  }
+
+  persistAndProcess(id, rawHash, raw) {
+    this.storage
+      .writeTemp(rawHash, raw)
+      .then(() => this.enqueue(id))
+      .catch((error) => {
+        this.logger.error(`writing temp file for ${id} failed: ${error.stack || error}`);
+        try {
+          this.store.markFailed(id, `temp write failed: ${error?.message || error}`);
+        } catch (secondary) {
+          this.logger.error(`markFailed ${id} failed: ${secondary.message}`);
+        }
+      });
   }
 
   enqueue(id) {

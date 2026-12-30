@@ -5,7 +5,7 @@
 - 原始邮件按 `.eml` 完整保存到本机文件系统；
 - 数据库只做索引（SQLite 单文件，无需 MySQL）；
 - 数据库中只保存相对路径，整个数据目录可以迁移；
-- 收稿接口立即返回 `202`，解析、去重和落盘在后台完成；
+- 收稿接口在收到完整 POST 后立即返回 `202`，临时文件写入、解析、去重和落盘在后台完成；
 - 分类由运营者白名单控制，未知分类统一落入 `uncategorized`；
 - 提供只读 API，按 `cloudflare/agentic-inbox` 的接口结构组织，方便前端 fork 改造。
 
@@ -37,8 +37,8 @@ Cloudflare Worker（无状态转发器）
   │ POST raw .eml + X-Category + Bearer
   ▼
 treehole-mailbox-backend
-  ├─ 202 Accepted：写入 tmp/<raw_sha256>.eml，插入 pending 索引
-  ├─ 后台：postal-mime 解析 → 规范化内容哈希 → 去重
+  ├─ 202 Accepted：插入 pending 索引后立即返回
+  ├─ 后台：写 tmp/<raw_sha256>.eml → postal-mime 解析 → 规范化内容哈希 → 去重
   ├─ 文件：data/mail/<category>/<yyyy>/<mm>/<content_hash>.eml
   └─ 索引：data/index.db（SQLite）
   │

@@ -100,6 +100,7 @@ export async function parseForView(raw) {
       size: bytes.length,
       content_id: attachment.contentId || null,
       disposition: attachment.disposition || null,
+      related: Boolean(attachment.related),
     };
   });
 

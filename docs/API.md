@@ -48,6 +48,7 @@ X-Category: tech
 - `X-Category` 可为空；空值或未知分类都会落到 `uncategorized`；
 - 相同原始字节再次提交时 `duplicate` 为 `true`；
 - 请求体大小超过 `TREEHOLE_MAX_RAW_BYTES` 时返回 `413`。
+- 后端在完整请求体到达并写入 `pending` 占位后立即返回 `202`；写临时文件、解析和去重都在后台进行。
 
 ## 配置与邮箱
 
@@ -163,7 +164,8 @@ X-Category: tech
       "mimetype": "application/octet-stream",
       "size": 5,
       "content_id": null,
-      "disposition": "attachment"
+      "disposition": "attachment",
+      "related": false
     }
   ],
   "raw_headers": "From: ...\nTo: ...\n",
@@ -178,6 +180,8 @@ X-Category: tech
 ```
 
 `body` 优先使用 HTML 正文；没有 HTML 时把纯文本包进 `<pre>`。
+
+附件字段中的 `related` 和 `content_id` 用于识别 HTML 正文里通过 `cid:` 引用的内联图片；`content_id` 存在时不应再把它当作独立附件展示。
 
 **注意：`body` / `html` 是未清洗的原始内容，前端必须 sanitize 并在 sandboxed iframe 中渲染。**
 

@@ -107,7 +107,7 @@ export function createApp({ config, store, storage, ingestor, logger }) {
         if (raw.length === 0) return sendError(res, 400, 'empty message body');
         const requestedCategory =
           typeof req.headers['x-category'] === 'string' ? req.headers['x-category'] : '';
-        const result = await ingestor.ingest({
+        const result = ingestor.ingest({
           raw,
           requestedCategory,
           mailboxId: config.mailboxId,
