@@ -43,6 +43,34 @@ function stripHtml(html) {
     .trim();
 }
 
+const MIME_BY_EXTENSION = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  bmp: 'image/bmp',
+  svg: 'image/svg+xml',
+  ico: 'image/x-icon',
+  tif: 'image/tiff',
+  tiff: 'image/tiff',
+  pdf: 'application/pdf',
+  txt: 'text/plain',
+  csv: 'text/csv',
+  html: 'text/html',
+  htm: 'text/html',
+  zip: 'application/zip',
+};
+
+function resolveMimeType(attachment) {
+  const given = String(attachment.mimeType || '').trim().toLowerCase();
+  if (given && given !== 'application/octet-stream') return given;
+  const filename = attachment.filename || '';
+  const match = /\.([a-z0-9]+)$/i.exec(filename);
+  if (!match) return given || 'application/octet-stream';
+  return MIME_BY_EXTENSION[match[1].toLowerCase()] || given || 'application/octet-stream';
+}
+
 export function buildSnippet(parsed, maxLength = 300) {
   const text = normalizeText(parsed?.text ?? '');
   const source = text || stripHtml(parsed?.html ?? '');
@@ -96,7 +124,7 @@ export async function parseForView(raw) {
     return {
       id: attachmentHash(attachment),
       filename: attachment.filename || 'attachment',
-      mimetype: attachment.mimeType || 'application/octet-stream',
+      mimetype: resolveMimeType(attachment),
       size: bytes.length,
       content_id: attachment.contentId || null,
       disposition: attachment.disposition || null,

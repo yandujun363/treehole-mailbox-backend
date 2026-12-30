@@ -17,7 +17,7 @@ function cidMessage() {
     '<html><body><p>hello</p><img src="cid:img1@example.com"></body></html>',
     '',
     '--rel',
-    'Content-Type: image/png',
+    'Content-Type: application/octet-stream',
     'Content-ID: <img1@example.com>',
     'Content-Disposition: inline; filename="pixel.png"',
     'Content-Transfer-Encoding: base64',
@@ -35,4 +35,5 @@ test('inline CID parts are reported with content_id and related', async () => {
   assert.match(attachment.content_id ?? '', /img1@example\.com/);
   assert.equal(attachment.disposition, 'inline');
   assert.equal(attachment.related, true);
+  assert.equal(attachment.mimetype, 'image/png');
 });
