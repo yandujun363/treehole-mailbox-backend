@@ -108,6 +108,7 @@ CREATE UNIQUE INDEX idx_messages_content_category
 - 纯文本邮件没有附件可删，正文不会因 `TREEHOLE_MAX_MAIL_BYTES` 被截断；仍受入口 `TREEHOLE_MAX_RAW_BYTES` 约束。
 - 裁剪发生在计算 `content_hash` 之后，因此去重仍基于原始内容；`raw_hash` 也基于原始收稿字节。
 - 裁剪会重新构造一个只包含正文的 MIME，移除原 Content-* 头以及 DKIM/ARC/认证结果头。
+- 如果被删除的附件原本通过 `cid:` 内联在 HTML 中，保留下来的 HTML 中对应图片引用会失效。
 - 解析在独立 Worker 线程运行，`TREEHOLE_PARSE_TIMEOUT_MS` 超时会终止 Worker：收稿标记为 `failed`，详情接口返回 `504`，主进程不会被单封畸形邮件卡死。
 - 列表、分类计数和搜索只读 SQLite 索引；只有详情、headers 和附件接口才读取并解析 `.eml`。
 

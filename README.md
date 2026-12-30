@@ -155,6 +155,7 @@ data/
 - **入口大小**：`TREEHOLE_MAX_RAW_BYTES` 是硬上限，请求体超过时返回 `413`。
 - **解析后限额**：`TREEHOLE_MAX_ATTACHMENTS`、`TREEHOLE_MAX_ATTACHMENT_BYTES`、`TREEHOLE_MAX_MAIL_BYTES`。任意一项超出时，后端会丢弃**全部附件**，只保留解码后的 `text/plain` 和 `text/html` 正文，并重写存储的 `.eml`（去掉原附件、Content-* 头以及 DKIM/ARC/认证结果头）。
 - **纯文本邮件**：没有附件可删时正文不会被截断；即使超过 `TREEHOLE_MAX_MAIL_BYTES`，最终仍受 `TREEHOLE_MAX_RAW_BYTES` 入口硬上限约束。
+- **内联图片**：如果被删除的附件原本通过 `cid:` 内联在 HTML 中，保留下来的 HTML 里这些图片引用会失效，这是附件被删除后的预期结果。
 - **去重哈希**：`content_hash` 在裁剪前按原始解析结果计算，避免不同附件被裁剪后误判为同一内容；`raw_hash` 仍按原始收稿字节计算。
 - **解析超时**：MIME 解析在独立 `worker_threads` Worker 中执行，默认 10 秒超时；超时会终止 Worker，收稿标记为失败，详情接口返回 `504`，不会卡住主进程。
 - **按需解析**：列表接口只读 SQLite 索引，不读取 `.eml`；只有详情、headers 和附件接口才解析文件。
