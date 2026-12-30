@@ -55,14 +55,14 @@ export function createApp({ config, store, storage, ingestor, logger }) {
     attachment_count: row.attachment_count ?? 0,
     category: row.category,
     requested_category: row.requested_category || null,
+    archived: Boolean(row.archived_at),
   });
 
-  const loadIndexedRow = (mailboxId, emailId, { includeArchived = false } = {}) => {
+  const loadIndexedRow = (mailboxId, emailId) => {
     const row = store.findById(emailId);
     if (!row) return null;
     if (row.mailbox_id !== mailboxId) return null;
     if (row.status !== 'indexed') return null;
-    if (row.archived_at && !includeArchived) return null;
     return row;
   };
 
@@ -236,11 +236,15 @@ export function createApp({ config, store, storage, ingestor, logger }) {
           url.searchParams.get('q') ||
           ''
         ).trim();
+        const archivedOnly = ['1', 'true'].includes(
+          (url.searchParams.get('archived') || '').toLowerCase(),
+        );
 
         const rows = store.listMessages({
           mailboxId: id,
           category: folder,
           search,
+          archivedOnly,
           limit,
           offset: (page - 1) * limit,
         });
@@ -248,6 +252,7 @@ export function createApp({ config, store, storage, ingestor, logger }) {
           mailboxId: id,
           category: folder,
           search,
+          archivedOnly,
         });
         return sendJson(res, 200, {
           emails: rows.map(mapRow),
@@ -293,6 +298,23 @@ export function createApp({ config, store, storage, ingestor, logger }) {
           store.updateFlags(emailId, patch);
           const fresh = loadIndexedRow(id, emailId);
           return sendJson(res, 200, mapRow(fresh));
+        }
+
+        if (method === 'DELETE') {
+          if (!row.archived_at) {
+            return sendError(
+              res,
+              409,
+              'email must be archived before deletion',
+            );
+          }
+          if (row.storage_path) {
+            await storage.deleteRelative(row.storage_path);
+          }
+          store.deleteMessage(emailId);
+          res.writeHead(204);
+          res.end();
+          return;
         }
 
         return sendError(res, 405, 'method not allowed');

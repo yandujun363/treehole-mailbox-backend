@@ -119,6 +119,7 @@ X-Category: tech
 | `page` | 页码，从 1 开始 |
 | `limit` | 每页数量，默认 25，最大 100 |
 | `search` | 对主题、发件人、摘要做模糊查询 |
+| `archived` | `archived=1` 只返回已归档邮件（归档页使用）；默认只返回未归档邮件 |
 
 响应：
 
@@ -139,7 +140,8 @@ X-Category: tech
       "has_attachments": true,
       "attachment_count": 1,
       "category": "tech",
-      "requested_category": "tech"
+      "requested_category": "tech",
+      "archived": false
     }
   ],
   "totalCount": 1,
@@ -193,13 +195,15 @@ X-Category: tech
 
 ### `POST /api/v1/mailboxes/:mailboxId/emails/:emailId/archive`
 
-归档。设置 `archived_at`，返回 `204`。归档邮件会从列表、分类计数以及详情/raw/headers/附件接口中隐藏，但 `.eml` 文件和索引记录都保留。
+归档。设置 `archived_at`，返回 `204`。归档邮件会从默认列表和分类计数中隐藏；仍可通过邮件 ID 读取详情、raw、headers 和附件（归档页和固定 OBS 链接会用到）。`.eml` 文件和索引记录都保留。
 
 ### `POST /api/v1/mailboxes/:mailboxId/emails/:emailId/unarchive`
 
 取消归档，返回 `204`。
 
-本后端不提供邮件 `DELETE` 接口；直接调用会返回 `405`。
+### `DELETE /api/v1/mailboxes/:mailboxId/emails/:emailId`
+
+永久删除。**只允许删除已归档邮件**；未归档时返回 `409`。成功时删除对应的 `.eml` 文件和索引记录，返回 `204`，不可恢复。
 
 ### `GET /api/v1/mailboxes/:mailboxId/emails/:emailId/raw`
 

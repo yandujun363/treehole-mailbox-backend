@@ -56,11 +56,11 @@ function escapeLike(value) {
   return String(value).replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
 
-function buildListFilter({ mailboxId, category, search, includeArchived }) {
+function buildListFilter({ mailboxId, category, search, archivedOnly }) {
   const where = ["mailbox_id = ?", "status = 'indexed'"];
   const params = [mailboxId];
 
-  if (!includeArchived) where.push('archived_at IS NULL');
+  where.push(archivedOnly ? 'archived_at IS NOT NULL' : 'archived_at IS NULL');
   if (category && category !== 'inbox' && category !== 'all') {
     where.push('category = ?');
     params.push(category);
@@ -245,12 +245,12 @@ export class Store {
       .run(String(reason ?? 'unknown error').slice(0, 500), Date.now(), id);
   }
 
-  listMessages({ mailboxId, category, search, includeArchived = false, limit = 25, offset = 0 }) {
+  listMessages({ mailboxId, category, search, archivedOnly = false, limit = 25, offset = 0 }) {
     const { where, params } = buildListFilter({
       mailboxId,
       category,
       search,
-      includeArchived,
+      archivedOnly,
     });
     return this.db
       .prepare(
@@ -259,12 +259,12 @@ export class Store {
       .all(...params, limit, offset);
   }
 
-  countMessages({ mailboxId, category, search, includeArchived = false }) {
+  countMessages({ mailboxId, category, search, archivedOnly = false }) {
     const { where, params } = buildListFilter({
       mailboxId,
       category,
       search,
-      includeArchived,
+      archivedOnly,
     });
     return Number(
       this.db
@@ -324,6 +324,12 @@ export class Store {
           'UPDATE messages SET archived_at = NULL, updated_at = ? WHERE id = ? AND archived_at IS NOT NULL',
         )
         .run(Date.now(), id).changes > 0
+    );
+  }
+
+  deleteMessage(id) {
+    return (
+      this.db.prepare('DELETE FROM messages WHERE id = ?').run(id).changes > 0
     );
   }
 

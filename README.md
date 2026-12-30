@@ -2,12 +2,15 @@
 
 面向「树洞收稿」的**只收不发**邮箱后端：
 
+> **部署警告：配套前端默认没有任何用户身份认证或授权。**
+> 能访问前端的人就可以读取、归档并永久删除投稿。`TREEHOLE_READ_TOKEN` 只是后端到服务/反向代理的令牌，不是用户登录。请只部署在可信内网，或在反向代理上自行添加身份验证，不要直接暴露到公网。
+
 - 原始邮件按 `.eml` 完整保存到本机文件系统；
 - 数据库只做索引（SQLite 单文件，无需 MySQL）；
 - 数据库中只保存相对路径，整个数据目录可以迁移；
 - 收稿接口在收到完整 POST 后立即返回 `202`，临时文件写入、解析、去重和落盘在后台完成；
 - 分类由运营者白名单控制，未知分类统一落入 `uncategorized`；
-- 提供只读 API，按 `cloudflare/agentic-inbox` 的接口结构组织，方便前端 fork 改造。
+- 提供收件读取与管理 API（无发信），按 `cloudflare/agentic-inbox` 的接口结构组织，方便前端 fork 改造。
 
 ## 参考项目
 
@@ -153,11 +156,12 @@ data/
 | `GET` | `/api/v1/mailboxes/:id/emails/:emailId` | 邮件详情（含渲染好的正文与附件元信息） |
 | `POST` | `/api/v1/mailboxes/:id/emails/:emailId/archive` | 归档（隐藏，不删除文件） |
 | `POST` | `/api/v1/mailboxes/:id/emails/:emailId/unarchive` | 取消归档 |
+| `DELETE` | `/api/v1/mailboxes/:id/emails/:emailId` | 永久删除（仅限已归档邮件） |
 | `GET` | `/api/v1/mailboxes/:id/emails/:emailId/raw` | 原始 `.eml` |
 | `GET` | `/api/v1/mailboxes/:id/emails/:emailId/headers` | 完整邮件头 JSON（供外部工具/调试使用） |
 | `GET` | `/api/v1/mailboxes/:id/emails/:emailId/attachments/:attachmentId` | 附件内容 |
 
-项目**不提供**发信、草稿、回复/转发、线程和邮件删除接口；需要隐藏邮件时使用归档。归档文件仍保留在磁盘和索引中。
+项目**不提供**发信、草稿、回复/转发、线程接口。需要隐藏邮件时使用归档；未归档邮件不会出现在默认列表中。永久删除只允许对已归档邮件执行（`DELETE`），会同时删除 `.eml` 文件。
 
 ## Workers
 
@@ -176,6 +180,7 @@ Workers 只做三件事：从收件地址提取 `+category`、做一次格式校
 - 仓库中的默认域名、邮箱都是 `example.com` 占位符；
 - 后端返回的邮件 HTML 是**未清洗**的原文。前端渲染时必须做 sanitize（例如 DOMPurify）并放在 sandboxed iframe 中，可参考 `agentic-inbox` 的 `EmailIframe` 做法；
 - 生产环境请使用 HTTPS 反向代理，并设置 `TREEHOLE_INGEST_TOKEN` / `TREEHOLE_READ_TOKEN`。
+- 前端/管理界面本身没有用户登录与权限系统，归档页的永久删除也受同样限制；请务必限制网络访问或在外层增加认证。
 
 ## 测试
 

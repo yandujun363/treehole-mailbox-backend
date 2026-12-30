@@ -100,4 +100,9 @@ export class Storage {
     await writeAtomic(abs, bytes);
     return abs;
   }
+
+  async deleteRelative(relPath) {
+    const abs = this.resolveRelative(relPath);
+    await fs.promises.rm(abs, { force: true });
+  }
 }

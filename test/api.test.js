@@ -211,14 +211,20 @@ test('ingest, index, read, deduplicate and route unknown categories', async (t) 
   });
   assert.equal(archive.status, 204);
   assert.equal((await list('tech')).totalCount, 0);
-  assert.equal(
-    (
-      await fetch(`${base}/api/v1/mailboxes/treehole/emails/${email.id}`, {
-        headers: { Authorization: `Bearer ${READ_TOKEN}` },
-      })
-    ).status,
-    404,
+
+  // Archived detail stays readable by ID (archive page / pinned OBS links),
+  // while the default list hides it.
+  const archivedDetail = await fetch(
+    `${base}/api/v1/mailboxes/treehole/emails/${email.id}`,
+    { headers: { Authorization: `Bearer ${READ_TOKEN}` } },
   );
+  assert.equal(archivedDetail.status, 200);
+  assert.equal((await archivedDetail.json()).archived, true);
+  const archivedList = await fetch(
+    `${base}/api/v1/mailboxes/treehole/emails?folder=tech&archived=1`,
+    { headers: { Authorization: `Bearer ${READ_TOKEN}` } },
+  ).then((response) => response.json());
+  assert.equal(archivedList.totalCount, 1);
 
   const unarchive = await fetch(`${base}/api/v1/mailboxes/treehole/emails/${email.id}/unarchive`, {
     method: 'POST',
@@ -227,12 +233,33 @@ test('ingest, index, read, deduplicate and route unknown categories', async (t) 
   assert.equal(unarchive.status, 204);
   assert.equal((await list('tech')).totalCount, 1);
 
-  // True deletion is intentionally not exposed.
+  // Deleting an active (non-archived) email is refused.
+  const deleteActive = await fetch(
+    `${base}/api/v1/mailboxes/treehole/emails/${email.id}`,
+    { method: 'DELETE', headers: { Authorization: `Bearer ${READ_TOKEN}` } },
+  );
+  assert.equal(deleteActive.status, 409);
+
+  // True deletion is allowed only after archiving again; it removes the
+  // index row and the raw .eml file.
+  const archiveAgain = await fetch(
+    `${base}/api/v1/mailboxes/treehole/emails/${email.id}/archive`,
+    { method: 'POST', headers: { Authorization: `Bearer ${READ_TOKEN}` } },
+  );
+  assert.equal(archiveAgain.status, 204);
+  const beforeDelete = store.findById(email.id);
+  assert.ok(beforeDelete);
+  const filePath = path.join(root, beforeDelete.storage_path);
+  assert.equal(fs.existsSync(filePath), true);
+
   const del = await fetch(`${base}/api/v1/mailboxes/treehole/emails/${email.id}`, {
     method: 'DELETE',
     headers: { Authorization: `Bearer ${READ_TOKEN}` },
   });
-  assert.equal(del.status, 405);
+  assert.equal(del.status, 204);
+  assert.equal(fs.existsSync(filePath), false);
+  assert.equal(store.findById(email.id), null);
+  assert.equal((await list('tech')).totalCount, 0);
 });
 
 test('category management validates names and refuses to remove a non-empty category', async (t) => {

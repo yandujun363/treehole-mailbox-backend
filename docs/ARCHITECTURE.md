@@ -121,10 +121,11 @@ CREATE UNIQUE INDEX idx_messages_content_category
 ## 归档
 
 - 通过 `POST .../archive` 设置 `archived_at`；
-- 归档邮件从列表、分类未读数、详情、raw、headers 和附件接口中全部隐藏；
+- 归档邮件从默认列表和分类未读数中隐藏；
+- 仍可通过邮件 ID 读取详情、raw、headers 和附件（归档页和固定 OBS 链接使用）；
 - 不删除 `.eml` 文件，也不删除索引记录；
 - 可通过 `POST .../unarchive` 恢复；
-- 不提供邮件 `DELETE` 接口。
+- 永久删除只允许已归档邮件：`DELETE .../emails/:id` 会删除 `.eml` 文件并移除索引记录，未归档时返回 `409`。
 
 ## Worker 的职责
 
