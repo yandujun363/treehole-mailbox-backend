@@ -2,13 +2,15 @@
  * Stateless Cloudflare Email Worker forwarder for treehole-mailbox-backend.
  *
  * It does not store or parse the message. It extracts `treehole+category`
- * from the recipient, validates the category format, and POSTs the raw
- * MIME bytes to the backend.
+ * from the recipient, validates the category format, applies a single simple
+ * raw-size guard, and POSTs the raw MIME bytes to the backend. Attachment
+ * limits and body-only trimming are intentionally handled by the backend.
  *
  * Configure with:
  *   INGEST_URL           backend ingest endpoint (variable)
  *   INGEST_TOKEN         shared secret (secret, never in source control)
  *   INGEST_TIMEOUT_MS    optional fetch timeout, default 20000
+ *   MAX_RAW_BYTES        optional simple raw-size guard, default 26214400
  */
 
 const CATEGORY_RE = /^[a-z0-9](?:[a-z0-9-]{0,31})$/;
@@ -24,7 +26,21 @@ export function extractCategory(recipient) {
 export default {
   async email(message, env, ctx) {
     const category = extractCategory(message.to);
+    const maxRawBytes = Number(env.MAX_RAW_BYTES || 25 * 1024 * 1024);
+
+    // Simple byte-size guard only. Do not parse MIME in the Worker.
+    // Cloudflare has already accepted the message, so returning here drops it
+    // instead of asking the sender to retry a permanently oversized message.
+    if (typeof message.rawSize === 'number' && message.rawSize > maxRawBytes) {
+      console.log('dropped oversize message', message.rawSize, '>', maxRawBytes);
+      return;
+    }
+
     const raw = await new Response(message.raw).arrayBuffer();
+    if (raw.byteLength > maxRawBytes) {
+      console.log('dropped oversize message', raw.byteLength, '>', maxRawBytes);
+      return;
+    }
 
     const response = await fetch(env.INGEST_URL, {
       method: 'POST',

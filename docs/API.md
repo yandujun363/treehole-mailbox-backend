@@ -50,6 +50,14 @@ X-Category: tech
 - 请求体大小超过 `TREEHOLE_MAX_RAW_BYTES` 时返回 `413`。
 - 后端在完整请求体到达并写入 `pending` 占位后立即返回 `202`；写临时文件、解析和去重都在后台进行。
 
+### 大小与解析限制
+
+- `TREEHOLE_MAX_RAW_BYTES` 是入口硬上限，超过直接返回 `413`。
+- 解析后检查 `TREEHOLE_MAX_ATTACHMENTS`、`TREEHOLE_MAX_ATTACHMENT_BYTES`、`TREEHOLE_MAX_MAIL_BYTES`；任意一项超出时，所有附件会被删除，只保存 text/plain 和 text/html 正文。
+- 去重用的 `content_hash` 在裁剪前按原始解析结果计算。
+- 解析在独立 Worker 线程中进行；超过 `TREEHOLE_PARSE_TIMEOUT_MS` 时收稿标记为失败，详情接口返回 `504`。
+- 列表只读索引，详情、headers 和附件接口才解析 `.eml`；解析结果按 `emailId` 做 LRU 缓存。
+
 ## 配置与邮箱
 
 ### `GET /api/v1/health`
@@ -184,6 +192,8 @@ X-Category: tech
 `body` 优先使用 HTML 正文；没有 HTML 时把纯文本包进 `<pre>`。
 
 附件字段中的 `related` 和 `content_id` 用于识别 HTML 正文里通过 `cid:` 引用的内联图片；`content_id` 存在时不应再把它当作独立附件展示。
+
+如果该邮件在收稿时触发大小限制，附件已被裁剪，`attachments` 会返回空数组。
 
 **注意：`body` / `html` 是未清洗的原始内容，前端必须 sanitize 并在 sandboxed iframe 中渲染。**
 

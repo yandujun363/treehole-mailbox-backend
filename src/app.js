@@ -1,6 +1,8 @@
+import { LruCache } from './cache.js';
 import { toBytes } from './canonical.js';
 import { bearerMatches, readBody, readJson, sendBuffer, sendError, sendJson } from './http.js';
-import { parseForView, rawHeadersText, textToHtml } from './parse.js';
+import { rawHeadersText, textToHtml } from './parse.js';
+import { parseEmailInWorker } from './parser.js';
 import { normalizeCategoryName, UNCATEGORIZED } from './segments.js';
 
 const RESERVED_FOLDERS = new Set(['inbox', 'all']);
@@ -15,6 +17,22 @@ function displayFolderName(name) {
 }
 
 export function createApp({ config, store, storage, ingestor, logger }) {
+  const viewCache = new LruCache({
+    maxEntries: config.viewCacheEntries,
+    maxBytes: config.viewCacheBytes,
+  });
+
+  const getEmailView = async (row) => {
+    const cached = viewCache.get(row.id);
+    if (cached) return cached;
+    const raw = await storage.readRelative(row.storage_path);
+    const view = await parseEmailInWorker('view', raw, {
+      timeoutMs: config.parseTimeoutMs,
+    });
+    viewCache.set(row.id, view, raw.length);
+    return view;
+  };
+
   const mailboxView = () => {
     const raw = store.getMeta(`mailbox:${config.mailboxId}:settings`);
     let settings;
@@ -272,8 +290,7 @@ export function createApp({ config, store, storage, ingestor, logger }) {
         if (!row) return sendError(res, 404, 'email not found');
 
         if (method === 'GET') {
-          const raw = await storage.readRelative(row.storage_path);
-          const view = await parseForView(raw);
+          const view = await getEmailView(row);
           return sendJson(res, 200, {
             ...mapRow(row),
             body: view.html || textToHtml(view.text),
@@ -312,6 +329,7 @@ export function createApp({ config, store, storage, ingestor, logger }) {
             await storage.deleteRelative(row.storage_path);
           }
           store.deleteMessage(emailId);
+          viewCache.delete(emailId);
           res.writeHead(204);
           res.end();
           return;
@@ -366,8 +384,7 @@ export function createApp({ config, store, storage, ingestor, logger }) {
         if (id !== config.mailboxId) return sendError(res, 404, 'mailbox not found');
         const row = loadIndexedRow(id, emailId);
         if (!row) return sendError(res, 404, 'email not found');
-        const raw = await storage.readRelative(row.storage_path);
-        const view = await parseForView(raw);
+        const view = await getEmailView(row);
         return sendJson(res, 200, {
           id: row.id,
           mailbox_id: row.mailbox_id,
@@ -395,8 +412,7 @@ export function createApp({ config, store, storage, ingestor, logger }) {
         if (id !== config.mailboxId) return sendError(res, 404, 'mailbox not found');
         const row = loadIndexedRow(id, emailId);
         if (!row) return sendError(res, 404, 'email not found');
-        const raw = await storage.readRelative(row.storage_path);
-        const view = await parseForView(raw);
+        const view = await getEmailView(row);
         const index = view.attachments.findIndex((item) => item.id === attachmentId);
         if (index < 0) return sendError(res, 404, 'attachment not found');
         const meta = view.attachments[index];

@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { sha256Hex } from './hash.js';
-import { parseForIndex } from './parse.js';
+import { parseEmailInWorker } from './parser.js';
 import { resolveCategory } from './segments.js';
 
 function isUniqueViolation(error) {
@@ -124,7 +124,25 @@ export class Ingestor {
       return;
     }
 
-    const summary = await parseForIndex(raw);
+    const summary = await parseEmailInWorker('index', raw, {
+      timeoutMs: this.config.parseTimeoutMs,
+      limits: {
+        maxMailBytes: this.config.maxMailBytes,
+        maxAttachments: this.config.maxAttachments,
+        maxAttachmentBytes: this.config.maxAttachmentBytes,
+      },
+    });
+
+    if (summary.trimmed) {
+      this.logger.warn(
+        `message ${id} attachments removed (${summary.trimReasons.join(', ')}); original attachments=${summary.originalAttachmentCount}, bytes=${summary.originalSize}`,
+      );
+    } else if (summary.trimReasons.length > 0) {
+      this.logger.warn(
+        `message ${id} exceeded limits (${summary.trimReasons.join(', ')}) but has no attachments`,
+      );
+    }
+
     const duplicate = this.store.findIndexedByContentHashAndCategory(
       summary.contentHash,
       row.category,
@@ -140,12 +158,31 @@ export class Ingestor {
       row.received_at,
       summary.contentHash,
     );
-    await this.storage.writeRelative(relPath, raw);
+
+    let storedRaw = raw;
+    if (summary.trimmed) {
+      if (!summary.trimmedRaw) {
+        throw new Error('attachment trimming failed: missing trimmed message');
+      }
+      storedRaw = Buffer.from(summary.trimmedRaw);
+    }
+
+    await this.storage.writeRelative(relPath, storedRaw);
     try {
       this.store.markIndexed(id, {
-        ...summary,
+        contentHash: summary.contentHash,
+        messageId: summary.messageId,
+        fromAddr: summary.fromAddr,
+        fromName: summary.fromName,
+        toAddr: summary.toAddr,
+        subject: summary.subject,
+        dateHeader: summary.dateHeader,
+        sentAt: summary.sentAt,
+        snippet: summary.snippet,
+        hasAttachments: summary.hasAttachments,
+        attachmentCount: summary.attachmentCount,
         storagePath: relPath,
-        sizeBytes: raw.length,
+        sizeBytes: storedRaw.length,
       });
     } catch (error) {
       if (isUniqueViolation(error)) {

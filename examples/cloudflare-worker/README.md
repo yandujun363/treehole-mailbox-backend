@@ -6,7 +6,7 @@
 2. 做一次与后端一致的格式校验（`^[a-z0-9](?:[a-z0-9-]{0,31})$`）；
 3. 把 `message.raw` 原样 POST 到后端 `/api/v1/ingest`。
 
-它不解析 MIME、不保存数据、不判断分类是否在白名单中。
+它不解析 MIME、不保存数据、不判断分类是否在白名单中。附件数量、单个附件大小和整封邮件大小限制，以及超限时的“只保留正文”处理，全部由后端完成，Worker 只做一次简单的整体字节大小预检（`MAX_RAW_BYTES`）。
 
 ## 配置 Email Routing
 
@@ -30,6 +30,7 @@ wrangler deploy
 ## 行为说明
 
 - `message.raw` 只能消费一次，所以先读成 `ArrayBuffer` 再发给后端；
+- `message.rawSize` / 读出的字节数超过 `MAX_RAW_BYTES` 时只记录日志并返回：Email Routing 已经接收了邮件，Worker 无法在 SMTP 层返回自定义拒绝；直接抛错只会让发件方反复重试同一封超大邮件；
 - 后端返回 `202` 表示已接收并进入后台处理；
 - 后端返回 `5xx` 时 Worker 抛错，让发送方 MTA 稍后重试；`4xx` 时直接记录日志并结束，避免无意义重试；
 - Cloudflare Email Routing 无法通过 Worker 在 SMTP 层返回自定义拒绝信息；超大邮件在更早的接收层按平台限制处理；

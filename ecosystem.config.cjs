@@ -1,6 +1,8 @@
 module.exports = {
   apps: [
     {
+      // Keep exactly one process: the ingest queue and detail LRU cache are
+      // in-memory, and pending recovery relies on tmp/.
       name: 'treehole-mailbox',
       script: 'src/server.js',
       cwd: __dirname,

@@ -5,6 +5,7 @@ compatibility_date = "2026-12-01"
 [vars]
 INGEST_URL = "https://mailbox.example.com/api/v1/ingest"
 INGEST_TIMEOUT_MS = "20000"
+MAX_RAW_BYTES = "26214400"
 
 # Never put the token in this file. Set it as a secret instead:
 #   wrangler secret put INGEST_TOKEN

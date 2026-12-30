@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import PostalMime from 'postal-mime';
 import { attachmentHash, computeContentHash, normalizeText, toBytes } from './canonical.js';
 
@@ -91,13 +92,106 @@ export function rawHeadersText(headers) {
     .join('\n');
 }
 
+const DROPPED_HEADERS = new Set([
+  'mime-version',
+  'dkim-signature',
+  'arc-seal',
+  'arc-message-signature',
+  'arc-authentication-results',
+  'authentication-results',
+  'received-spf',
+]);
+
+function shouldDropHeader(key) {
+  const name = String(key || '').toLowerCase();
+  return name.startsWith('content-') || DROPPED_HEADERS.has(name);
+}
+
+function base64Lines(value) {
+  const encoded = Buffer.from(String(value ?? ''), 'utf8').toString('base64');
+  return encoded.match(/.{1,76}/g)?.join('\r\n') ?? '';
+}
+
+/**
+ * Rebuild a normal RFC822 message with only the decoded text/HTML bodies.
+ * Used when attachment limits are exceeded.
+ */
+function buildTextOnlyMessage(parsed) {
+  const lines = [];
+  for (const header of parsed.headers || []) {
+    const key = header.originalKey || header.key;
+    if (!key || shouldDropHeader(key)) continue;
+    const value = String(header.value ?? '').replace(/\r?\n/g, ' ').trim();
+    lines.push(`${key}: ${value}`);
+  }
+
+  const text = parsed.text || '';
+  const html = parsed.html || '';
+  const boundary = `treehole-trim-${randomUUID()}`;
+
+  lines.push('MIME-Version: 1.0');
+  if (text && html) {
+    lines.push(`Content-Type: multipart/alternative; boundary="${boundary}"`);
+    lines.push('');
+    lines.push(`--${boundary}`);
+    lines.push('Content-Type: text/plain; charset=utf-8');
+    lines.push('Content-Transfer-Encoding: base64');
+    lines.push('');
+    lines.push(base64Lines(text));
+    lines.push(`--${boundary}`);
+    lines.push('Content-Type: text/html; charset=utf-8');
+    lines.push('Content-Transfer-Encoding: base64');
+    lines.push('');
+    lines.push(base64Lines(html));
+    lines.push(`--${boundary}--`);
+    lines.push('');
+  } else {
+    const useHtml = !text && Boolean(html);
+    lines.push(
+      `Content-Type: ${useHtml ? 'text/html' : 'text/plain'}; charset=utf-8`,
+    );
+    lines.push('Content-Transfer-Encoding: base64');
+    lines.push('');
+    lines.push(base64Lines(useHtml ? html : text));
+  }
+
+  return Buffer.from(lines.join('\r\n'), 'utf8');
+}
+
 /**
  * Parse a raw message for indexing. Does not keep the body in the database.
  */
-export async function parseForIndex(raw) {
+export async function parseForIndex(raw, limits = {}) {
   const parsed = await new PostalMime().parse(raw);
   const from = mailboxOf(parsed.from);
   const sentAt = parsed.date ? Date.parse(parsed.date) : Number.NaN;
+  const rawSize = toBytes(raw).length;
+  const originalAttachmentCount = parsed.attachments.length;
+  const attachmentSizes = parsed.attachments.map(
+    (attachment) => toBytes(attachment.content).length,
+  );
+
+  const maxMailBytes = Number.isFinite(limits.maxMailBytes)
+    ? limits.maxMailBytes
+    : Infinity;
+  const maxAttachments = Number.isFinite(limits.maxAttachments)
+    ? limits.maxAttachments
+    : Infinity;
+  const maxAttachmentBytes = Number.isFinite(limits.maxAttachmentBytes)
+    ? limits.maxAttachmentBytes
+    : Infinity;
+
+  const trimReasons = [];
+  if (rawSize > maxMailBytes) trimReasons.push('mail-size');
+  if (originalAttachmentCount > maxAttachments) {
+    trimReasons.push('attachment-count');
+  }
+  if (attachmentSizes.some((size) => size > maxAttachmentBytes)) {
+    trimReasons.push('attachment-size');
+  }
+
+  const trimmed = trimReasons.length > 0 && originalAttachmentCount > 0;
+  const trimmedRaw = trimmed ? buildTextOnlyMessage(parsed) : null;
 
   return {
     contentHash: computeContentHash(parsed),
@@ -109,8 +203,14 @@ export async function parseForIndex(raw) {
     dateHeader: parsed.date || '',
     sentAt: Number.isFinite(sentAt) ? sentAt : null,
     snippet: buildSnippet(parsed),
-    hasAttachments: parsed.attachments.length > 0,
-    attachmentCount: parsed.attachments.length,
+    hasAttachments: trimmed ? false : originalAttachmentCount > 0,
+    attachmentCount: trimmed ? 0 : originalAttachmentCount,
+    trimmed,
+    trimmedRaw,
+    trimReasons,
+    originalAttachmentCount,
+    originalSize: rawSize,
+    storedSize: trimmed ? trimmedRaw.length : rawSize,
   };
 }
 

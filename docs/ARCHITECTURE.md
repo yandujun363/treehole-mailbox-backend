@@ -52,12 +52,13 @@ Worker 在完整 POST 到达后立刻拿到 `202`，不会因为磁盘写入或�
 后台处理阶段：
 
 1. 写入 `tmp/<raw_sha256>.eml`；
-2. `postal-mime` 解析；
-3. 计算 `content_hash`；
-4. 检查同一分类下是否已有相同 `content_hash`；
-5. 原子写入 `mail/<category>/<yyyy>/<mm>/<content_hash>.eml`；
-6. 更新索引为 `indexed`；
-7. 删除临时文件。
+2. 在独立 `node:worker_threads` Worker 中用 `postal-mime` 解析，带解析超时；
+3. 按原始解析结果计算 `content_hash`；
+4. 检查附件数量、单个附件大小和整封邮件大小；超限时删除全部附件，只保留 text/plain 和 text/html 正文并重写 `.eml`；
+5. 检查同一分类下是否已有相同 `content_hash`；
+6. 原子写入 `mail/<category>/<yyyy>/<mm>/<content_hash>.eml`；
+7. 更新索引为 `indexed`；
+8. 删除临时文件。
 
 进程重启时，`pending` 行如果对应临时文件仍在，会重新入队；否则标记为 `failed`。
 
@@ -100,6 +101,29 @@ CREATE UNIQUE INDEX idx_messages_content_category
 
 同一内容投到不同分类会分别保留；同一分类内只保留第一封。
 
+## 解析与限额
+
+- `TREEHOLE_MAX_RAW_BYTES` 是收稿入口的硬上限，超过时返回 `413`。
+- `TREEHOLE_MAX_ATTACHMENTS`、`TREEHOLE_MAX_ATTACHMENT_BYTES`、`TREEHOLE_MAX_MAIL_BYTES` 在解析后检查。任意一项超出时，附件全部删除，只保留解码后的纯文本和 HTML 正文。
+- 纯文本邮件没有附件可删，正文不会因 `TREEHOLE_MAX_MAIL_BYTES` 被截断；仍受入口 `TREEHOLE_MAX_RAW_BYTES` 约束。
+- 裁剪发生在计算 `content_hash` 之后，因此去重仍基于原始内容；`raw_hash` 也基于原始收稿字节。
+- 裁剪会重新构造一个只包含正文的 MIME，移除原 Content-* 头以及 DKIM/ARC/认证结果头。
+- 解析在独立 Worker 线程运行，`TREEHOLE_PARSE_TIMEOUT_MS` 超时会终止 Worker：收稿标记为 `failed`，详情接口返回 `504`，主进程不会被单封畸形邮件卡死。
+- 列表、分类计数和搜索只读 SQLite 索引；只有详情、headers 和附件接口才读取并解析 `.eml`。
+
+## 详情缓存
+
+- 进程内 LRU，key 为 `emailId`，缓存 `parseForView` 结果（正文、头、附件元信息和附件内容）。
+- 由 `TREEHOLE_VIEW_CACHE_ENTRIES` 和 `TREEHOLE_VIEW_CACHE_BYTES` 限制；权重使用 `.eml` 字节数。
+- 删除邮件时主动删除对应缓存项；归档/取消归档不改变内容，不需要失效。
+- 缓存只在一个 Node 进程内有效，不应使用 PM2 cluster 或多实例部署。
+
+## 单进程与队列
+
+- 建议且默认使用一个 Node 进程：PM2 `instances: 1`、`exec_mode: fork`。
+- 收稿解析队列、详情解析 LRU 缓存都在进程内存中，多实例之间不共享。
+- 进程崩溃时，`pending` 行会尝试用 `tmp/` 中对应的原始邮件恢复；短时间的缓存丢失可以接受，会按需重新解析。
+
 ## 分类
 
 - 运营者通过 `TREEHOLE_CATEGORIES` 或 `POST /folders` 管理白名单；
@@ -129,15 +153,16 @@ CREATE UNIQUE INDEX idx_messages_content_category
 
 ## Worker 的职责
 
-Worker 是无状态转发器，不做持久化，也不解析 MIME：
+Cloudflare Worker 是无状态转发器，不做持久化，也不解析 MIME：
 
 - 从 `message.to` 提取 `+` 后的分类；
 - 对分类做一个与后端一致的格式校验（不合法则传空）；
+- 用 `message.rawSize`/读出字节数做一次简单的 `MAX_RAW_BYTES` 预检；
 - 把 `message.raw` 读成 `ArrayBuffer` 后一次 POST 给后端；
 - 后端 5xx 或网络失败时抛错，让发送方 MTA 重试；4xx 不重试；
 - 不判断分类是否在白名单内（那需要访问后端状态）。
 
-关于拒绝：Cloudflare Email Routing 的 Worker 无法在 SMTP 会话里返回自定义拒绝文案；超大邮件在更早的接收层就会按平台限制处理。Worker 只能决定收到之后是否转发，以及是否通过抛错让发送方重试。
+附件数量、单个附件大小、整封邮件大小的解析和裁剪全部在后端完成。Cloudflare Worker 的 `MAX_RAW_BYTES` 只是避免把明显超大的原始邮件继续上传；超限时记录日志并直接丢弃，因为 Email Routing 已经接收了邮件，Worker 无法在 SMTP 会话里返回自定义拒绝文案，抛错只会导致同一封邮件反复重试。超大邮件在更早的接收层也会按平台限制处理。
 
 ## 与参考项目的关系
 

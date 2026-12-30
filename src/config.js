@@ -13,6 +13,11 @@ function parseCategories(value) {
   return [...names];
 }
 
+function nonNegativeNumber(value, fallback, min = 0) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed >= min ? parsed : fallback;
+}
+
 /**
  * @param {NodeJS.ProcessEnv} env
  */
@@ -35,7 +40,44 @@ export function loadConfig(env = process.env) {
     mailboxEmail,
     domain,
     categories: parseCategories(env.TREEHOLE_CATEGORIES ?? DEFAULT_CATEGORIES),
-    maxRawBytes: Number(env.TREEHOLE_MAX_RAW_BYTES || 25 * 1024 * 1024),
+    // Hard transport limit: larger POST bodies are rejected with 413.
+    maxRawBytes: nonNegativeNumber(
+      env.TREEHOLE_MAX_RAW_BYTES,
+      25 * 1024 * 1024,
+      1,
+    ),
+    // Parsed-message limits. Exceeding any of these strips all attachments
+    // and keeps only the text/HTML body.
+    maxMailBytes: nonNegativeNumber(
+      env.TREEHOLE_MAX_MAIL_BYTES,
+      10 * 1024 * 1024,
+      0,
+    ),
+    maxAttachments: nonNegativeNumber(
+      env.TREEHOLE_MAX_ATTACHMENTS,
+      10,
+      0,
+    ),
+    maxAttachmentBytes: nonNegativeNumber(
+      env.TREEHOLE_MAX_ATTACHMENT_BYTES,
+      5 * 1024 * 1024,
+      0,
+    ),
+    parseTimeoutMs: nonNegativeNumber(
+      env.TREEHOLE_PARSE_TIMEOUT_MS,
+      10_000,
+      1,
+    ),
+    viewCacheEntries: nonNegativeNumber(
+      env.TREEHOLE_VIEW_CACHE_ENTRIES,
+      32,
+      0,
+    ),
+    viewCacheBytes: nonNegativeNumber(
+      env.TREEHOLE_VIEW_CACHE_BYTES,
+      64 * 1024 * 1024,
+      0,
+    ),
     ingestToken: (env.TREEHOLE_INGEST_TOKEN || '').trim(),
     readToken: (env.TREEHOLE_READ_TOKEN || '').trim(),
     corsOrigin: env.TREEHOLE_CORS_ORIGIN || '*',

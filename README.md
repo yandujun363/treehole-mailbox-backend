@@ -109,7 +109,13 @@ curl -H "Authorization: Bearer $TREEHOLE_READ_TOKEN" \
 | `TREEHOLE_MAILBOX_EMAIL` | `treehole@example.com` | 展示用收件地址 |
 | `TREEHOLE_DOMAIN` | 由邮箱地址推导 | `/api/v1/config` 返回的域名 |
 | `TREEHOLE_CATEGORIES` | `life,tech,uncategorized` | 分类白名单（逗号分隔），会自动补上 `uncategorized` |
-| `TREEHOLE_MAX_RAW_BYTES` | `26214400` | 收稿请求体上限，默认 25 MiB |
+| `TREEHOLE_MAX_RAW_BYTES` | `26214400` | 收稿请求体硬上限，默认 25 MiB；超过返回 `413` |
+| `TREEHOLE_MAX_MAIL_BYTES` | `10485760` | 邮件总大小阈值；超过后丢弃全部附件，只保留正文 |
+| `TREEHOLE_MAX_ATTACHMENTS` | `10` | 附件数量上限；超过后丢弃全部附件 |
+| `TREEHOLE_MAX_ATTACHMENT_BYTES` | `5242880` | 单个附件大小上限；超过后丢弃全部附件 |
+| `TREEHOLE_PARSE_TIMEOUT_MS` | `10000` | 单封邮件解析超时；解析在 Worker 线程执行 |
+| `TREEHOLE_VIEW_CACHE_ENTRIES` | `32` | 详情解析结果 LRU 最大条目数；0 表示关闭缓存 |
+| `TREEHOLE_VIEW_CACHE_BYTES` | `67108864` | 详情解析结果 LRU 最大字节数（按 `.eml` 大小估算）；0 表示关闭缓存 |
 | `TREEHOLE_INGEST_TOKEN` | 空 | Worker → 后端收稿接口的 Bearer 密钥；为空时接口不鉴权（仅限开发） |
 | `TREEHOLE_READ_TOKEN` | 空 | 只读 API 的 Bearer 密钥；为空时不鉴权（仅限开发） |
 | `TREEHOLE_CORS_ORIGIN` | `*` | CORS 允许的 Origin，生产环境请写具体域名 |
@@ -144,6 +150,18 @@ data/
 
 唯一约束是 `(content_hash, category)`，因此同一内容投到不同分类会分别保留，同一分类内则只保留第一封。
 
+## 限制与防护
+
+- **入口大小**：`TREEHOLE_MAX_RAW_BYTES` 是硬上限，请求体超过时返回 `413`。
+- **解析后限额**：`TREEHOLE_MAX_ATTACHMENTS`、`TREEHOLE_MAX_ATTACHMENT_BYTES`、`TREEHOLE_MAX_MAIL_BYTES`。任意一项超出时，后端会丢弃**全部附件**，只保留解码后的 `text/plain` 和 `text/html` 正文，并重写存储的 `.eml`（去掉原附件、Content-* 头以及 DKIM/ARC/认证结果头）。
+- **纯文本邮件**：没有附件可删时正文不会被截断；即使超过 `TREEHOLE_MAX_MAIL_BYTES`，最终仍受 `TREEHOLE_MAX_RAW_BYTES` 入口硬上限约束。
+- **去重哈希**：`content_hash` 在裁剪前按原始解析结果计算，避免不同附件被裁剪后误判为同一内容；`raw_hash` 仍按原始收稿字节计算。
+- **解析超时**：MIME 解析在独立 `worker_threads` Worker 中执行，默认 10 秒超时；超时会终止 Worker，收稿标记为失败，详情接口返回 `504`，不会卡住主进程。
+- **按需解析**：列表接口只读 SQLite 索引，不读取 `.eml`；只有详情、headers 和附件接口才解析文件。
+- **详情缓存**：按 `emailId` 的进程内 LRU，默认 32 条 / 64 MiB，按 `.eml` 大小计权；删除邮件时主动失效。
+- **单进程**：只部署一个 `node` 进程（PM2 `instances: 1`，`fork` 模式），不要使用 cluster/多实例；收稿队列、解析缓存都在内存中，进程崩溃时靠 `tmp/` 重新处理 `pending` 行。
+- **Worker 边界**：Cloudflare Worker 只做一次简单的原始字节大小预检（`MAX_RAW_BYTES`），不做 MIME 解析；附件数量/大小和邮件总大小限制都在后端完成。
+
 ## API
 
 完整说明见 [`docs/API.md`](docs/API.md)。核心接口：
@@ -165,12 +183,12 @@ data/
 
 ## Workers
 
-Workers 只做三件事：从收件地址提取 `+category`、做一次格式校验、把 `message.raw` 原样 POST 给后端。示例见 [`examples/cloudflare-worker/worker.js`](examples/cloudflare-worker/worker.js)。
+Workers 只做四件事：从收件地址提取 `+category`、做一次格式校验、做一次简单的原始字节大小预检、把 `message.raw` 原样 POST 给后端。它不做 MIME 解析，附件和整封邮件级别的限制全部在后端完成。示例见 [`examples/cloudflare-worker/worker.js`](examples/cloudflare-worker/worker.js)。
 
 注意：
 
 - Workers 无法在 SMTP 层向发件人返回自定义拒绝信息；邮件路由在更早的层已经决定是否接收；
-- 超大附件由 Cloudflare 接收侧按平台限制处理，Worker 只有收到邮件后才会执行；
+- 超大附件由 Cloudflare 接收侧按平台限制处理，Worker 只有收到邮件后才会执行；Worker 的 `MAX_RAW_BYTES` 只是避免把明显超大原始邮件继续上传给后端，超限时记录日志并丢弃（无法在 SMTP 层拒绝，直接抛错只会造成反复重试）；
 - Worker 不做分类白名单判断，未知/格式不合法的分类会原样转发（或传空），由后端统一落到 `uncategorized`，不会创建新目录。
 
 ## 安全与仓库卫生
@@ -192,10 +210,10 @@ npm test
 
 ## 已知限制
 
-- 单进程内存队列，适合个人/小规模树洞；未接入外部队列，进程崩溃时 `pending` 行会在启动时用 `tmp/` 文件恢复；
+- 单进程内存队列和内存缓存，适合个人/小规模树洞；不要使用 PM2 cluster 或多实例，进程崩溃时 `pending` 行会在启动时用 `tmp/` 文件恢复；
 - 附件内容不单独落盘，下载时从 `.eml` 重新解析提取；
 - 单邮箱模型（一个 `TREEHOLE_MAILBOX_ID`），没有多用户权限系统；
-- 详情接口每次请求会重新解析 `.eml`，邮件量大时可再加缓存。
+- 详情解析结果按 `emailId` 做 LRU 缓存；解析超时或裁剪行为由 `TREEHOLE_PARSE_TIMEOUT_MS` 和三个限制参数控制。
 
 ## 许可
 

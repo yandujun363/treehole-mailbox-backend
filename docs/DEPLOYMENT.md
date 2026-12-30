@@ -52,6 +52,20 @@ chmod 600 /opt/nodescript/treehole-mailbox-backend/.env
 runuser -u nodeapp -- bash -lc 'cd /opt/nodescript/treehole-mailbox-backend && pm2 start ecosystem.config.cjs && pm2 save'
 ```
 
+只运行 **一个** Node 进程（`instances: 1`、`fork` 模式）。收稿队列和详情解析 LRU 缓存都在进程内存中，多实例之间不共享；进程崩溃时靠 `tmp/` 恢复 `pending` 行。不要改成 PM2 cluster。
+
+大小和缓存保护可以通过 `.env` 调整：
+
+```env
+TREEHOLE_MAX_RAW_BYTES=26214400        # 入口硬上限，超过返回 413
+TREEHOLE_MAX_MAIL_BYTES=10485760       # 超限则丢弃附件，只保留正文
+TREEHOLE_MAX_ATTACHMENTS=10
+TREEHOLE_MAX_ATTACHMENT_BYTES=5242880
+TREEHOLE_PARSE_TIMEOUT_MS=10000        # 解析 Worker 超时
+TREEHOLE_VIEW_CACHE_ENTRIES=32
+TREEHOLE_VIEW_CACHE_BYTES=67108864
+```
+
 常用操作：
 
 ```bash
