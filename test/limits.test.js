@@ -1,33 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import http from 'node:http';
 import path from 'node:path';
-import { loadConfig, ensureDataDirs } from '../src/config.js';
-import { openDatabase, Store } from '../src/db.js';
-import { Storage } from '../src/storage.js';
-import { Ingestor } from '../src/ingestor.js';
-import { createApp } from '../src/app.js';
-
-const silentLogger = { info() {}, warn() {}, error() {} };
-
-function makeRoot(t) {
-  const base = path.join(process.cwd(), '.tmpf');
-  fs.mkdirSync(base, { recursive: true });
-  const root = fs.mkdtempSync(path.join(base, 'limits-test-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  return root;
-}
-
-async function waitFor(predicate, timeoutMs = 5000) {
-  const started = Date.now();
-  for (;;) {
-    const value = await predicate();
-    if (value) return value;
-    if (Date.now() - started > timeoutMs) throw new Error('timed out waiting');
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-}
+import { startBackend, waitFor } from './helpers.js';
 
 function rawWithAttachments(count, content = 'hello') {
   const lines = [
@@ -60,28 +35,10 @@ function rawWithAttachments(count, content = 'hello') {
 }
 
 async function ingestWithLimits(t, env, raw) {
-  const root = makeRoot(t);
-  const config = loadConfig({
-    TREEHOLE_DATA_DIR: root,
-    TREEHOLE_INGEST_TOKEN: '',
-    TREEHOLE_READ_TOKEN: '',
+  const { root, config, store, base } = await startBackend(t, {
     TREEHOLE_CATEGORIES: 'tech',
     ...env,
   });
-  ensureDataDirs(config);
-  const db = openDatabase(config.dbPath);
-  t.after(() => db.close());
-  const store = new Store(db);
-  store.seedCategories(config.categories);
-  const storage = new Storage(config.dataDir);
-  storage.ensure();
-  const ingestor = new Ingestor({ config, store, storage, logger: silentLogger });
-  const server = http.createServer(
-    createApp({ config, store, storage, ingestor, logger: silentLogger }),
-  );
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => new Promise((resolve) => server.close(resolve)));
-  const base = `http://127.0.0.1:${server.address().port}`;
 
   const response = await fetch(`${base}/api/v1/ingest`, {
     method: 'POST',
@@ -103,11 +60,25 @@ async function ingestWithLimits(t, env, raw) {
     `${base}/api/v1/mailboxes/treehole/emails/${row.id}/raw`,
   ).then((res) => res.text());
 
-  return { row, detail, storedRaw };
+  return { root, config, row, detail, storedRaw };
+}
+
+function annexRoot(config) {
+  return path.join(config.dataDir, config.mailboxes[0].hash, 'annex');
+}
+
+function countFiles(dir) {
+  if (!fs.existsSync(dir)) return 0;
+  let count = 0;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    count += entry.isDirectory() ? countFiles(full) : 1;
+  }
+  return count;
 }
 
 test('attachment count limit removes all attachments and keeps text', async (t) => {
-  const { row, detail, storedRaw } = await ingestWithLimits(
+  const { config, row, detail, storedRaw } = await ingestWithLimits(
     t,
     {
       TREEHOLE_MAX_ATTACHMENTS: '1',
@@ -122,10 +93,11 @@ test('attachment count limit removes all attachments and keeps text', async (t) 
   assert.equal(row.attachment_count, 0);
   assert.match(detail.text, /text body/);
   assert.doesNotMatch(storedRaw, /Content-Disposition: attachment/i);
+  assert.equal(countFiles(annexRoot(config)), 0);
 });
 
 test('single attachment size limit removes attachments and keeps text', async (t) => {
-  const { detail, storedRaw } = await ingestWithLimits(
+  const { config, detail, storedRaw } = await ingestWithLimits(
     t,
     {
       TREEHOLE_MAX_ATTACHMENTS: '10',
@@ -138,10 +110,11 @@ test('single attachment size limit removes attachments and keeps text', async (t
   assert.equal(detail.attachments.length, 0);
   assert.match(detail.text, /text body/);
   assert.doesNotMatch(storedRaw, /Content-Disposition: attachment/i);
+  assert.equal(countFiles(annexRoot(config)), 0);
 });
 
 test('total mail size limit removes attachments and keeps text', async (t) => {
-  const { detail, storedRaw } = await ingestWithLimits(
+  const { config, detail, storedRaw } = await ingestWithLimits(
     t,
     {
       TREEHOLE_MAX_ATTACHMENTS: '10',
@@ -154,31 +127,14 @@ test('total mail size limit removes attachments and keeps text', async (t) => {
   assert.equal(detail.attachments.length, 0);
   assert.match(detail.text, /text body/);
   assert.doesNotMatch(storedRaw, /Content-Disposition: attachment/i);
+  assert.equal(countFiles(annexRoot(config)), 0);
 });
 
 test('raw body over the hard limit is rejected with 413', async (t) => {
-  const root = makeRoot(t);
-  const config = loadConfig({
-    TREEHOLE_DATA_DIR: root,
-    TREEHOLE_INGEST_TOKEN: '',
-    TREEHOLE_READ_TOKEN: '',
+  const { base } = await startBackend(t, {
     TREEHOLE_CATEGORIES: 'tech',
     TREEHOLE_MAX_RAW_BYTES: '100',
   });
-  ensureDataDirs(config);
-  const db = openDatabase(config.dbPath);
-  t.after(() => db.close());
-  const store = new Store(db);
-  store.seedCategories(config.categories);
-  const storage = new Storage(config.dataDir);
-  storage.ensure();
-  const ingestor = new Ingestor({ config, store, storage, logger: silentLogger });
-  const server = http.createServer(
-    createApp({ config, store, storage, ingestor, logger: silentLogger }),
-  );
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => new Promise((resolve) => server.close(resolve)));
-  const base = `http://127.0.0.1:${server.address().port}`;
 
   const response = await fetch(`${base}/api/v1/ingest`, {
     method: 'POST',

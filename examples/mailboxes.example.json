@@ -1,0 +1,17 @@
+{
+  "mailboxes": [
+    {
+      "id": "treehole",
+      "email": "treehole@example.com",
+      "name": "树洞收件箱",
+      "domain": "example.com",
+      "categories": ["life", "tech", "uncategorized"]
+    },
+    {
+      "id": "second-treehole",
+      "email": "second@example.com",
+      "name": "第二个树洞",
+      "categories": ["general", "uncategorized"]
+    }
+  ]
+}

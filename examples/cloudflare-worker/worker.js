@@ -9,6 +9,7 @@
  * Configure with:
  *   INGEST_URL           backend ingest endpoint (variable)
  *   INGEST_TOKEN         shared secret (secret, never in source control)
+ *   MAILBOX_ID           optional mailbox id sent as X-Mailbox-Id (multi-mailbox deployments)
  *   INGEST_TIMEOUT_MS    optional fetch timeout, default 20000
  *   MAX_RAW_BYTES        optional simple raw-size guard, default 26214400
  */
@@ -26,6 +27,7 @@ export function extractCategory(recipient) {
 export default {
   async email(message, env, ctx) {
     const category = extractCategory(message.to);
+    const mailboxId = String(env.MAILBOX_ID || '').trim();
     const maxRawBytes = Number(env.MAX_RAW_BYTES || 25 * 1024 * 1024);
 
     // Simple byte-size guard only. Do not parse MIME in the Worker.
@@ -48,6 +50,7 @@ export default {
         Authorization: `Bearer ${env.INGEST_TOKEN}`,
         'Content-Type': 'message/rfc822',
         'X-Category': category,
+        ...(mailboxId ? { 'X-Mailbox-Id': mailboxId } : {}),
       },
       body: raw,
       signal: AbortSignal.timeout(Number(env.INGEST_TIMEOUT_MS || 20000)),
@@ -64,6 +67,11 @@ export default {
       }
       return;
     }
-    console.log('accepted', category || '(uncategorized)', response.status);
+    console.log(
+      'accepted',
+      mailboxId || '(default mailbox)',
+      category || '(uncategorized)',
+      response.status,
+    );
   },
 };

@@ -1,12 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { mailboxHash } from './hash.js';
 
 const DEFAULT_CATEGORIES = 'life,tech,uncategorized';
+const MAILBOX_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 function parseCategories(value) {
   const names = new Set();
-  for (const part of String(value ?? '').split(',')) {
-    const name = part.trim().toLowerCase();
+  const parts = Array.isArray(value) ? value : String(value ?? '').split(',');
+  for (const part of parts) {
+    const name = String(part).trim().toLowerCase();
     if (name) names.add(name);
   }
   names.add('uncategorized');
@@ -18,6 +21,60 @@ function nonNegativeNumber(value, fallback, min = 0) {
   return Number.isFinite(parsed) && parsed >= min ? parsed : fallback;
 }
 
+function normalizeMailbox(entry, fallbackCategories) {
+  if (!entry || typeof entry !== 'object') {
+    throw new Error('mailbox configuration entries must be objects');
+  }
+  const id = String(entry.id ?? '').trim();
+  if (!MAILBOX_ID_RE.test(id)) {
+    throw new Error(
+      `invalid mailbox id: ${JSON.stringify(id)} (expected ${MAILBOX_ID_RE})`,
+    );
+  }
+
+  const email = String(entry.email ?? '').trim();
+  if (!email) throw new Error(`mailbox ${id} is missing an email address`);
+  const domain =
+    String(entry.domain ?? '').trim() ||
+    email.split('@')[1] ||
+    'example.com';
+  const name = String(entry.name ?? '').trim() || email.split('@')[0] || id;
+  const categories = parseCategories(entry.categories ?? fallbackCategories);
+
+  return {
+    id,
+    email,
+    name,
+    domain,
+    categories,
+    hash: mailboxHash(id),
+  };
+}
+
+function readMailboxJson(env) {
+  const inline = env.TREEHOLE_MAILBOXES;
+  if (typeof inline === 'string' && inline.trim()) {
+    return JSON.parse(inline);
+  }
+  const file = env.TREEHOLE_MAILBOXES_FILE;
+  if (typeof file === 'string' && file.trim()) {
+    return JSON.parse(fs.readFileSync(path.resolve(file.trim()), 'utf8'));
+  }
+  return null;
+}
+
+function normalizeUrlPrefix(value) {
+  let prefix = String(value ?? '').trim();
+  if (!prefix) prefix = '/files';
+  if (prefix.length > 1) prefix = prefix.replace(/\/+$/, '');
+  if (!prefix.startsWith('/') && !/^https?:\/\//i.test(prefix)) {
+    throw new Error(
+      'TREEHOLE_ANNEX_URL_PREFIX must be an absolute http(s) URL or start with /',
+    );
+  }
+  return prefix;
+}
+
 /**
  * @param {NodeJS.ProcessEnv} env
  */
@@ -26,20 +83,79 @@ export function loadConfig(env = process.env) {
   const dbPath = env.TREEHOLE_DB_PATH
     ? path.resolve(env.TREEHOLE_DB_PATH)
     : path.join(dataDir, 'index.db');
-  const mailboxId = (env.TREEHOLE_MAILBOX_ID || 'treehole').trim();
-  const mailboxEmail = (env.TREEHOLE_MAILBOX_EMAIL || 'treehole@example.com').trim();
-  const domain = (env.TREEHOLE_DOMAIN || mailboxEmail.split('@')[1] || 'example.com').trim();
+
+  const fallbackCategories = parseCategories(
+    env.TREEHOLE_CATEGORIES ?? DEFAULT_CATEGORIES,
+  );
+
+  const configured = readMailboxJson(env);
+  let mailboxes;
+  if (configured == null) {
+    // Backwards-compatible single-mailbox configuration.
+    mailboxes = [
+      normalizeMailbox(
+        {
+          id: env.TREEHOLE_MAILBOX_ID || 'treehole',
+          email: env.TREEHOLE_MAILBOX_EMAIL || 'treehole@example.com',
+          name: env.TREEHOLE_MAILBOX_NAME || '树洞收件箱',
+          domain: env.TREEHOLE_DOMAIN || undefined,
+          categories: fallbackCategories,
+        },
+        fallbackCategories,
+      ),
+    ];
+  } else {
+    const list = Array.isArray(configured) ? configured : configured?.mailboxes;
+    if (!Array.isArray(list) || list.length === 0) {
+      throw new Error(
+        'TREEHOLE_MAILBOXES must be a non-empty array (or { "mailboxes": [...] })',
+      );
+    }
+    mailboxes = list.map((entry) =>
+      normalizeMailbox(entry, fallbackCategories),
+    );
+  }
+
+  const seen = new Set();
+  for (const mailbox of mailboxes) {
+    if (seen.has(mailbox.id)) {
+      throw new Error(`duplicate mailbox id: ${mailbox.id}`);
+    }
+    seen.add(mailbox.id);
+  }
+  const mailboxById = new Map(mailboxes.map((mailbox) => [mailbox.id, mailbox]));
+
+  const envMailboxId = String(env.TREEHOLE_MAILBOX_ID ?? '').trim();
+  const defaultMailboxId =
+    envMailboxId && mailboxById.has(envMailboxId)
+      ? envMailboxId
+      : mailboxes.length === 1
+        ? mailboxes[0].id
+        : null;
+  const primary =
+    (defaultMailboxId && mailboxById.get(defaultMailboxId)) || mailboxes[0];
+
+  const annexUrlPrefix = normalizeUrlPrefix(env.TREEHOLE_ANNEX_URL_PREFIX);
 
   return {
     host: env.HOST || '127.0.0.1',
     port: Number(env.PORT || 8787),
     dataDir,
     dbPath,
-    mailboxId,
-    mailboxName: env.TREEHOLE_MAILBOX_NAME || '树洞收件箱',
-    mailboxEmail,
-    domain,
-    categories: parseCategories(env.TREEHOLE_CATEGORIES ?? DEFAULT_CATEGORIES),
+    mailboxes,
+    mailboxById,
+    defaultMailboxId,
+    // Convenience aliases for the default (or first) mailbox. Prefer
+    // `mailboxById` in new code.
+    mailboxId: primary.id,
+    mailboxName: primary.name,
+    mailboxEmail: primary.email,
+    domain: primary.domain,
+    categories: primary.categories,
+    annexUrlPrefix,
+    filesServePrefix: annexUrlPrefix.startsWith('/')
+      ? annexUrlPrefix
+      : null,
     // Hard transport limit: larger POST bodies are rejected with 413.
     maxRawBytes: nonNegativeNumber(
       env.TREEHOLE_MAX_RAW_BYTES,
@@ -68,16 +184,6 @@ export function loadConfig(env = process.env) {
       10_000,
       1,
     ),
-    viewCacheEntries: nonNegativeNumber(
-      env.TREEHOLE_VIEW_CACHE_ENTRIES,
-      32,
-      0,
-    ),
-    viewCacheBytes: nonNegativeNumber(
-      env.TREEHOLE_VIEW_CACHE_BYTES,
-      64 * 1024 * 1024,
-      0,
-    ),
     ingestToken: (env.TREEHOLE_INGEST_TOKEN || '').trim(),
     readToken: (env.TREEHOLE_READ_TOKEN || '').trim(),
     corsOrigin: env.TREEHOLE_CORS_ORIGIN || '*',
@@ -86,6 +192,11 @@ export function loadConfig(env = process.env) {
 
 export function ensureDataDirs(config) {
   fs.mkdirSync(config.dataDir, { recursive: true });
-  fs.mkdirSync(path.join(config.dataDir, 'mail'), { recursive: true });
-  fs.mkdirSync(path.join(config.dataDir, 'tmp'), { recursive: true });
+  for (const mailbox of config.mailboxes) {
+    for (const dir of ['mail', 'annex', 'tmp']) {
+      fs.mkdirSync(path.join(config.dataDir, mailbox.hash, dir), {
+        recursive: true,
+      });
+    }
+  }
 }

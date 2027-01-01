@@ -1,9 +1,9 @@
 {
   "name": "treehole-mailbox-backend",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Receive-only mailbox backend for a treehole: raw .eml on disk, SQLite index.",
+  "description": "Receive-only multi-mailbox backend for treeholes: raw .eml plus pre-extracted annex files on disk, SQLite index.",
   "license": "MIT",
   "engines": {
     "node": ">=24"
@@ -12,6 +12,7 @@
     "start": "node src/server.js",
     "start:env": "node --env-file=.env src/server.js",
     "dev": "node --watch src/server.js",
+    "migrate:data": "node --env-file-if-exists=.env scripts/migrate-data.js",
     "test": "node --test"
   },
   "dependencies": {

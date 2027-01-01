@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import PostalMime from 'postal-mime';
-import { attachmentHash, computeContentHash, normalizeText, toBytes } from './canonical.js';
+import { resolveAttachmentMimeType } from './annex.js';
+import {
+  attachmentHash,
+  computeContentHash,
+  normalizeText,
+  toBytes,
+} from './canonical.js';
 
 function mailboxOf(address) {
   if (!address || typeof address !== 'object') return { name: '', address: '' };
@@ -42,34 +48,6 @@ function stripHtml(html) {
     .replace(/&#39;/gi, "'")
     .replace(/\s+/g, ' ')
     .trim();
-}
-
-const MIME_BY_EXTENSION = {
-  png: 'image/png',
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  gif: 'image/gif',
-  webp: 'image/webp',
-  bmp: 'image/bmp',
-  svg: 'image/svg+xml',
-  ico: 'image/x-icon',
-  tif: 'image/tiff',
-  tiff: 'image/tiff',
-  pdf: 'application/pdf',
-  txt: 'text/plain',
-  csv: 'text/csv',
-  html: 'text/html',
-  htm: 'text/html',
-  zip: 'application/zip',
-};
-
-function resolveMimeType(attachment) {
-  const given = String(attachment.mimeType || '').trim().toLowerCase();
-  if (given && given !== 'application/octet-stream') return given;
-  const filename = attachment.filename || '';
-  const match = /\.([a-z0-9]+)$/i.exec(filename);
-  if (!match) return given || 'application/octet-stream';
-  return MIME_BY_EXTENSION[match[1].toLowerCase()] || given || 'application/octet-stream';
 }
 
 export function buildSnippet(parsed, maxLength = 300) {
@@ -158,6 +136,20 @@ function buildTextOnlyMessage(parsed) {
   return Buffer.from(lines.join('\r\n'), 'utf8');
 }
 
+function attachmentMeta(attachment) {
+  const bytes = toBytes(attachment.content);
+  return {
+    id: attachmentHash(attachment),
+    filename: attachment.filename || 'attachment',
+    mimetype: resolveAttachmentMimeType(attachment),
+    size: bytes.length,
+    content_id: attachment.contentId || null,
+    disposition: attachment.disposition || null,
+    related: Boolean(attachment.related),
+    content: bytes,
+  };
+}
+
 /**
  * Parse a raw message for indexing. Does not keep the body in the database.
  */
@@ -167,9 +159,8 @@ export async function parseForIndex(raw, limits = {}) {
   const sentAt = parsed.date ? Date.parse(parsed.date) : Number.NaN;
   const rawSize = toBytes(raw).length;
   const originalAttachmentCount = parsed.attachments.length;
-  const attachmentSizes = parsed.attachments.map(
-    (attachment) => toBytes(attachment.content).length,
-  );
+  const originalAttachments = parsed.attachments.map(attachmentMeta);
+  const attachmentSizes = originalAttachments.map((attachment) => attachment.size);
 
   const maxMailBytes = Number.isFinite(limits.maxMailBytes)
     ? limits.maxMailBytes
@@ -192,6 +183,7 @@ export async function parseForIndex(raw, limits = {}) {
 
   const trimmed = trimReasons.length > 0 && originalAttachmentCount > 0;
   const trimmedRaw = trimmed ? buildTextOnlyMessage(parsed) : null;
+  const attachments = trimmed ? [] : originalAttachments;
 
   return {
     contentHash: computeContentHash(parsed),
@@ -203,8 +195,15 @@ export async function parseForIndex(raw, limits = {}) {
     dateHeader: parsed.date || '',
     sentAt: Number.isFinite(sentAt) ? sentAt : null,
     snippet: buildSnippet(parsed),
-    hasAttachments: trimmed ? false : originalAttachmentCount > 0,
-    attachmentCount: trimmed ? 0 : originalAttachmentCount,
+    hasAttachments: attachments.length > 0,
+    attachmentCount: attachments.length,
+    attachments,
+    view: {
+      text: parsed.text || '',
+      html: parsed.html || '',
+      headers: parsed.headers || [],
+      headerLines: parsed.headerLines || [],
+    },
     trimmed,
     trimmedRaw,
     trimReasons,
@@ -215,27 +214,16 @@ export async function parseForIndex(raw, limits = {}) {
 }
 
 /**
- * Parse a raw message for the detail/attachment/header endpoints.
+ * Parse a raw message for the detail/attachment/header endpoints and for
+ * lazily backfilling legacy rows that predate the persisted view.
  */
 export async function parseForView(raw) {
   const parsed = await new PostalMime().parse(raw);
-  const attachments = parsed.attachments.map((attachment) => {
-    const bytes = toBytes(attachment.content);
-    return {
-      id: attachmentHash(attachment),
-      filename: attachment.filename || 'attachment',
-      mimetype: resolveMimeType(attachment),
-      size: bytes.length,
-      content_id: attachment.contentId || null,
-      disposition: attachment.disposition || null,
-      related: Boolean(attachment.related),
-    };
-  });
-
   return {
-    parsed,
     text: parsed.text || '',
     html: parsed.html || '',
-    attachments,
+    headers: parsed.headers || [],
+    headerLines: parsed.headerLines || [],
+    attachments: parsed.attachments.map(attachmentMeta),
   };
 }

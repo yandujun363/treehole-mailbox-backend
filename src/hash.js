@@ -8,3 +8,14 @@ import crypto from 'node:crypto';
 export function sha256Hex(input) {
   return crypto.createHash('sha256').update(input).digest('hex');
 }
+
+/**
+ * Stable on-disk directory name for a mailbox. The API/mailbox id is the
+ * canonical identity; hashing it keeps directory names filesystem-safe and
+ * avoids leaking mailbox addresses in paths.
+ * @param {string} mailboxId
+ * @returns {string}
+ */
+export function mailboxHash(mailboxId) {
+  return sha256Hex(String(mailboxId));
+}

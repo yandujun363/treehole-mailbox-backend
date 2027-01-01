@@ -5,9 +5,11 @@ Base URL 示例：`http://127.0.0.1:8787`。
 ## 鉴权
 
 - 收稿：`Authorization: Bearer <TREEHOLE_INGEST_TOKEN>`
-- 只读 API：`Authorization: Bearer <TREEHOLE_READ_TOKEN>`
+- 只读 API 与后端静态 annex：`Authorization: Bearer <TREEHOLE_READ_TOKEN>`
 
 对应的环境变量为空时，该组接口不校验鉴权，仅用于本地开发；启动日志会打印警告。
+
+如果 nginx 用 `alias` 直接提供 annex，静态文件请求不会经过后端，也就没有 read token 校验。
 
 ## 公共错误格式
 
@@ -19,14 +21,14 @@ Base URL 示例：`http://127.0.0.1:8787`。
 
 ## 收稿
 
-### `POST /api/v1/ingest`
+### `POST /api/v1/mailboxes/:mailboxId/ingest`
 
-别名：`POST /api/v1/mailboxes/:mailboxId/ingest`。
+多邮箱部署推荐使用这个入口。
 
 请求：
 
 ```http
-POST /api/v1/ingest
+POST /api/v1/mailboxes/treehole/ingest
 Authorization: Bearer <ingest token>
 Content-Type: message/rfc822
 X-Category: tech
@@ -41,22 +43,32 @@ X-Category: tech
   "accepted": true,
   "id": "uuid",
   "duplicate": false,
-  "status": "pending"
+  "status": "pending",
+  "mailbox_id": "treehole"
 }
 ```
 
-- `X-Category` 可为空；空值或未知分类都会落到 `uncategorized`；
-- 相同原始字节再次提交时 `duplicate` 为 `true`；
-- 请求体大小超过 `TREEHOLE_MAX_RAW_BYTES` 时返回 `413`。
-- 后端在完整请求体到达并写入 `pending` 占位后立即返回 `202`；写临时文件、解析和去重都在后台进行。
+### `POST /api/v1/ingest`
+
+旧入口，仍然兼容：
+
+- 有 `X-Mailbox-Id` 时使用该邮箱；
+- 否则使用 `TREEHOLE_MAILBOX_ID` 指定的默认邮箱；
+- 只配置了一个邮箱时就是它；
+- 都没配置时返回 `400`；
+- 邮箱不存在时返回 `404`。
+
+其余行为与上面的入口相同。
 
 ### 大小与解析限制
 
 - `TREEHOLE_MAX_RAW_BYTES` 是入口硬上限，超过直接返回 `413`。
-- 解析后检查 `TREEHOLE_MAX_ATTACHMENTS`、`TREEHOLE_MAX_ATTACHMENT_BYTES`、`TREEHOLE_MAX_MAIL_BYTES`；任意一项超出时，所有附件会被删除，只保存 text/plain 和 text/html 正文。
+- 解析后检查 `TREEHOLE_MAX_ATTACHMENTS`、`TREEHOLE_MAX_ATTACHMENT_BYTES`、`TREEHOLE_MAX_MAIL_BYTES`；任意一项超出时，所有附件会被删除，只保存 text/plain 和 text/html 正文，也不会写 annex。
 - 去重用的 `content_hash` 在裁剪前按原始解析结果计算。
 - 解析在独立 Worker 线程中进行；超过 `TREEHOLE_PARSE_TIMEOUT_MS` 时收稿标记为失败，详情接口返回 `504`。
-- 列表只读索引，详情、headers 和附件接口才解析 `.eml`；解析结果按 `emailId` 做 LRU 缓存。
+- 收稿时只解析一次：正文、头、附件元信息写入 `view_json`，附件/内嵌图片写入 annex。详情、headers、附件接口不重新解析 `.eml`。
+- `X-Category` 可为空；空值或不在该邮箱白名单中的分类都会落到 `uncategorized`。
+- 相同原始字节再次提交到同一邮箱时 `duplicate` 为 `true`；同一内容投到不同邮箱或不同分类会分别保留。
 
 ## 配置与邮箱
 
@@ -69,16 +81,23 @@ X-Category: tech
 ```json
 {
   "domains": ["example.com"],
-  "emailAddresses": ["treehole@example.com"],
-  "mailboxId": "treehole"
+  "emailAddresses": ["treehole@example.com", "second@example.com"],
+  "mailboxId": "treehole",
+  "mailboxes": [
+    { "id": "treehole", "email": "treehole@example.com", "name": "树洞收件箱" },
+    { "id": "second", "email": "second@example.com", "name": "第二个树洞" }
+  ]
 }
 ```
+
+多邮箱且没有设置默认邮箱时 `mailboxId` 为 `null`。
 
 ### `GET /api/v1/mailboxes`
 
 ```json
 [
-  { "id": "treehole", "email": "treehole@example.com", "name": "树洞收件箱" }
+  { "id": "treehole", "email": "treehole@example.com", "name": "树洞收件箱" },
+  { "id": "second", "email": "second@example.com", "name": "第二个树洞" }
 ]
 ```
 
@@ -91,6 +110,8 @@ X-Category: tech
 保存设置：`{ "settings": { ... } }`，返回更新后的邮箱对象。
 
 ## 分类（文件夹）
+
+分类属于各自的邮箱，互不共享。
 
 ### `GET /api/v1/mailboxes/:mailboxId/folders`
 
@@ -171,11 +192,12 @@ X-Category: tech
     {
       "id": "附件内容 sha256",
       "filename": "a.txt",
-      "mimetype": "application/octet-stream",
+      "mimetype": "text/plain",
       "size": 5,
       "content_id": null,
       "disposition": "attachment",
-      "related": false
+      "related": false,
+      "url": "/files/<mailbox_hash>/annex/tech/2026/12/<attachment_hash>.txt"
     }
   ],
   "raw_headers": "From: ...\nTo: ...\n",
@@ -189,11 +211,12 @@ X-Category: tech
 }
 ```
 
-`body` 优先使用 HTML 正文；没有 HTML 时把纯文本包进 `<pre>`。
-
-附件字段中的 `related` 和 `content_id` 用于识别 HTML 正文里通过 `cid:` 引用的内联图片；`content_id` 存在时不应再把它当作独立附件展示。
-
-如果该邮件在收稿时触发大小限制，附件已被裁剪，`attachments` 会返回空数组。
+- `body` 优先使用 HTML 正文；HTML 中的 `cid:` 引用已改写为附件的 annex `url`；
+- `html` 保留原始 HTML（未改写 `cid:`）；
+- 没有 HTML 时 `body` 把纯文本包进 `<pre>`；
+- 附件字段中的 `related` 和 `content_id` 用于识别内联图片；`content_id` 存在时不应再把它当作独立附件展示；
+- 如果该邮件在收稿时触发大小限制，附件已被裁剪，`attachments` 会返回空数组；
+- `url` 是 nginx alias 兼容的静态 URL；如果 `TREEHOLE_ANNEX_URL_PREFIX` 配成绝对 URL，则返回绝对 URL。
 
 **注意：`body` / `html` 是未清洗的原始内容，前端必须 sanitize 并在 sandboxed iframe 中渲染。**
 
@@ -213,7 +236,7 @@ X-Category: tech
 
 ### `DELETE /api/v1/mailboxes/:mailboxId/emails/:emailId`
 
-永久删除。**只允许删除已归档邮件**；未归档时返回 `409`。成功时删除对应的 `.eml` 文件和索引记录，返回 `204`，不可恢复。
+永久删除。**只允许删除已归档邮件**；未归档时返回 `409`。成功时删除对应的 `.eml`、索引记录，以及不再被其他邮件引用的 annex 文件，返回 `204`，不可恢复。
 
 ### `GET /api/v1/mailboxes/:mailboxId/emails/:emailId/raw`
 
@@ -226,6 +249,7 @@ X-Category: tech
 ```json
 {
   "id": "uuid",
+  "mailbox_id": "treehole",
   "category": "tech",
   "from": "Alice <alice@example.com>",
   "to": "treehole+tech@example.com",
@@ -241,7 +265,18 @@ X-Category: tech
 
 ### `GET /api/v1/mailboxes/:mailboxId/emails/:emailId/attachments/:attachmentId`
 
-返回附件二进制。`attachmentId` 来自详情接口的 `attachments[].id`。
+返回附件二进制。`attachmentId` 来自详情接口的 `attachments[].id`（附件内容 SHA-256）。`Content-Disposition` 使用原始文件名。该接口读取 annex 文件，不再从 `.eml` 提取。
+
+### `GET <annex URL 前缀>/<mailboxHash>/annex/...`
+
+直接返回 annex 文件，默认前缀是 `/files`。请求需要 read token；nginx 可以用 `alias` 接管同一路径：
+
+```nginx
+location /files/ {
+    alias /srv/treehole/data/;
+    add_header X-Content-Type-Options nosniff always;
+}
+```
 
 ### `GET /api/v1/mailboxes/:mailboxId/search`
 
@@ -253,4 +288,4 @@ X-Category: tech
 
 `sendEmail`、`reply`、`forward`、`drafts`、`threads`、`move`、批量操作、MCP、AI agent 相关接口。
 
-fork 前端时请删除对应调用与入口。
+前端需要删除对应调用与入口。

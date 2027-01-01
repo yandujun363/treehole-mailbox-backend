@@ -4,17 +4,29 @@ import { openDatabase, Store } from './db.js';
 import { Storage } from './storage.js';
 import { Ingestor } from './ingestor.js';
 import { createApp } from './app.js';
+import { migrateLegacyDataLayout } from './data-layout.js';
 import { logger } from './logger.js';
 
 const config = loadConfig();
 ensureDataDirs(config);
 
-const db = openDatabase(config.dbPath);
+const db = openDatabase(config.dbPath, {
+  defaultMailboxId: config.defaultMailboxId || config.mailboxId,
+});
 const store = new Store(db);
-store.seedCategories(config.categories);
+for (const mailbox of config.mailboxes) {
+  store.seedCategories(mailbox.id, mailbox.categories);
+}
+
+try {
+  migrateLegacyDataLayout({ config, logger });
+} catch (error) {
+  logger.error(error?.message || String(error));
+  process.exit(1);
+}
 
 const storage = new Storage(config.dataDir);
-storage.ensure();
+storage.ensure(config.mailboxes.map((mailbox) => mailbox.id));
 
 const ingestor = new Ingestor({ config, store, storage, logger });
 await ingestor.recover();
@@ -25,6 +37,10 @@ const server = http.createServer(app);
 server.listen(config.port, config.host, () => {
   logger.info(`treehole mailbox backend listening on http://${config.host}:${config.port}`);
   logger.info(`data dir: ${config.dataDir}`);
+  logger.info(
+    `mailboxes: ${config.mailboxes.map((mailbox) => `${mailbox.id} (${mailbox.hash.slice(0, 12)}…)`).join(', ')}`,
+  );
+  logger.info(`annex URL prefix: ${config.annexUrlPrefix}`);
   if (!config.ingestToken) {
     logger.warn(
       'TREEHOLE_INGEST_TOKEN is empty: /api/v1/ingest is unauthenticated (development only)',

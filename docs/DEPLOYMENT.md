@@ -7,7 +7,8 @@
 - 代码目录：`/opt/nodescript/treehole-mailbox-backend`
 - 运行用户：`nodeapp`
 - 后端监听：`127.0.0.1:8787`
-- 内网域名：`<internal-host>`（通过 nginx 同时提供前端和 `/api/` 反代）
+- 数据目录：`/opt/nodescript/treehole-mailbox-backend/data`
+- 内网域名：`<internal-host>`（通过 nginx 同时提供前端、`/api/` 和 `/files/`）
 - 公开域名：`<public-host>`（只放行投稿入口）
 
 实际域名、证书路径和机密信息只写在服务器上，不提交到仓库。
@@ -44,6 +45,25 @@ chown -R nodeapp:nodeapp /opt/nodescript/treehole-mailbox-backend
 chmod 600 /opt/nodescript/treehole-mailbox-backend/.env
 ```
 
+### 多邮箱配置
+
+需要管理多个树洞时，使用 JSON 文件（或 `TREEHOLE_MAILBOXES` 内联 JSON）：
+
+```bash
+cp examples/mailboxes.example.json mailboxes.json
+chown nodeapp:nodeapp mailboxes.json
+chmod 600 mailboxes.json
+```
+
+```env
+TREEHOLE_MAILBOXES_FILE=./mailboxes.json
+# 可选：旧 /api/v1/ingest 的默认邮箱
+# TREEHOLE_MAILBOX_ID=treehole
+```
+
+每个 Worker 通过 `MAILBOX_ID`（发送 `X-Mailbox-Id`）或
+`/api/v1/mailboxes/<mailbox-id>/ingest` 指定目标邮箱。
+
 ## 2. PM2
 
 `ecosystem.config.cjs` 使用 `node --env-file=.env` 读取配置：
@@ -52,9 +72,9 @@ chmod 600 /opt/nodescript/treehole-mailbox-backend/.env
 runuser -u nodeapp -- bash -lc 'cd /opt/nodescript/treehole-mailbox-backend && pm2 start ecosystem.config.cjs && pm2 save'
 ```
 
-只运行 **一个** Node 进程（`instances: 1`、`fork` 模式）。收稿队列和详情解析 LRU 缓存都在进程内存中，多实例之间不共享；进程崩溃时靠 `tmp/` 恢复 `pending` 行。不要改成 PM2 cluster。
+只运行 **一个** Node 进程（`instances: 1`、`fork` 模式）。收稿队列在进程内存中，多实例之间不共享；进程崩溃时靠各自的 `tmp/` 恢复 `pending` 行。不要改成 PM2 cluster。
 
-大小和缓存保护可以通过 `.env` 调整：
+大小和解析保护可以通过 `.env` 调整：
 
 ```env
 TREEHOLE_MAX_RAW_BYTES=26214400        # 入口硬上限，超过返回 413
@@ -62,8 +82,7 @@ TREEHOLE_MAX_MAIL_BYTES=10485760       # 超限则丢弃附件，只保留正文
 TREEHOLE_MAX_ATTACHMENTS=10
 TREEHOLE_MAX_ATTACHMENT_BYTES=5242880
 TREEHOLE_PARSE_TIMEOUT_MS=10000        # 解析 Worker 超时
-TREEHOLE_VIEW_CACHE_ENTRIES=32
-TREEHOLE_VIEW_CACHE_BYTES=67108864
+TREEHOLE_ANNEX_URL_PREFIX=/files       # annex 静态 URL 前缀
 ```
 
 常用操作：
@@ -80,9 +99,36 @@ runuser -u nodeapp -- pm2 restart treehole-mailbox --update-env
 curl http://127.0.0.1:8787/api/v1/health
 ```
 
-## 3. 内网 nginx
+## 3. 从旧版升级
 
-单域名同时提供前端静态文件和 API 反代，前端使用同源 `/api/`，不需要处理 CORS：
+旧版布局是 `data/mail/...`。新版本是 `data/<mailbox_hash>/mail/...` 和
+`data/<mailbox_hash>/annex/...`。
+
+升级步骤：
+
+```bash
+cd /opt/nodescript/treehole-mailbox-backend
+git pull
+npm ci --omit=dev
+runuser -u nodeapp -- bash -lc 'cd /opt/nodescript/treehole-mailbox-backend && npm run migrate:data'
+runuser -u nodeapp -- pm2 restart treehole-mailbox --update-env
+```
+
+- 只有一个邮箱（或设置了默认邮箱）时，启动也会自动移动旧 `mail/`、`tmp/`；
+- 多邮箱且没有默认邮箱时必须在迁移命令里显式指定：
+
+```bash
+runuser -u nodeapp -- bash -lc 'cd /opt/nodescript/treehole-mailbox-backend && npm run migrate:data -- --mailbox <mailbox-id>'
+```
+
+- 迁移脚本会把旧邮件的 `view_json` 和 annex 文件回填（每封解析一次）；目录很大时可以先用 `--no-backfill` 只做目录与数据库迁移，之后再跑一次 `npm run migrate:data` 回填；
+- 迁移前建议备份 `data/` 和 `.env`。
+
+## 4. 内网 nginx
+
+单域名同时提供前端静态文件、API 反代和 annex 静态文件。前端使用同源 `/api/` 和 `/files/`。
+
+### 方案 A：annex 由 nginx 直接 alias（推荐，性能最好）
 
 ```nginx
 server {
@@ -96,7 +142,16 @@ server {
 
     location /api/ {
         proxy_pass http://127.0.0.1:8787;
+        # 只读 API 的令牌留在服务端，浏览器不需要持有。
+        proxy_set_header Authorization "Bearer <read-token>";
         include snippets/reverseproxy/proxy-http.conf;
+    }
+
+    # 与 data/<mailbox_hash>/annex/... 一一对应。
+    location /files/ {
+        alias /opt/nodescript/treehole-mailbox-backend/data/;
+        add_header X-Content-Type-Options nosniff always;
+        # annex 扩展名已避开 html/svg/js 等主动内容。
     }
 
     location / {
@@ -105,9 +160,24 @@ server {
 }
 ```
 
-## 4. 公开域名（只放行投稿入口）
+> `/files/` 的 alias 不经过后端 read token，等于让知道 URL 的人可以读取附件。请把整个内网域名放在可信网络或额外认证之后；如果需要逐请求鉴权，使用方案 B 或给 `/files/` 加 auth_request。
 
-公开域名只允许 `POST /api/v1/ingest`，其余路径统一 `404`。
+### 方案 B：后端提供 `/files/`，nginx 只反代并注入令牌
+
+```nginx
+    location /files/ {
+        proxy_pass http://127.0.0.1:8787;
+        proxy_set_header Authorization "Bearer <read-token>";
+        include snippets/reverseproxy/proxy-http.conf;
+    }
+```
+
+两种方案返回给前端的 URL 完全一致，前端不需要区分。选 A 时后端 `/files/` 路由仍保留，仅作为不经过 nginx 时的兼容入口。
+
+## 5. 公开域名（只放行投稿入口）
+
+公开域名只允许投稿入口（`/api/v1/ingest` 和
+`/api/v1/mailboxes/<id>/ingest`），其余路径统一 `404`。
 
 `CF-Worker` 是 Cloudflare 在 Worker 的 `fetch()` 子请求上自动添加的头，值等于该 Worker 所属 zone，并且 Cloudflare 会剥离客户端伪造的同名头。nginx 可以据此拒绝非 Worker 子请求；它只作为第二道门，真正的鉴权仍是后端校验的 Ingest Token。
 
@@ -131,7 +201,7 @@ server {
 
     client_max_body_size 26m;
 
-    location = /api/v1/ingest {
+    location ~ ^/api/v1/(?:mailboxes/[^/]+/)?ingest$ {
         limit_except POST {
             deny all;
         }
@@ -147,7 +217,7 @@ server {
 
 > 如果 origin 还能被绕过 Cloudflare 直连，客户端可以伪造 `CF-Worker`。因此该检查不能替代令牌，生产环境还应只允许 Cloudflare 来源访问 origin 端口。
 
-## 5. 检查与重载
+## 6. 检查与重载
 
 ```bash
 nginx -t && systemctl reload nginx
@@ -162,6 +232,10 @@ curl -sk https://<public-host>/api/v1/health -H 'CF-Worker: <top-domain>'
 curl -sk -X POST https://<public-host>/api/v1/ingest \
   -H 'CF-Worker: <top-domain>'
 # 期望 400（缺少正文），而不是 404
+
+curl -sk -X POST https://<public-host>/api/v1/mailboxes/treehole/ingest \
+  -H 'CF-Worker: <top-domain>'
+# 期望 400（缺少正文），而不是 404
 ```
 
 检查内网域名：
@@ -169,4 +243,13 @@ curl -sk -X POST https://<public-host>/api/v1/ingest \
 ```bash
 curl http://<internal-host>/api/v1/health
 # 期望 200
+
+curl -I http://<internal-host>/files/<mailbox_hash>/annex/<category>/<yyyy>/<mm>/<attachment_hash>.<ext>
+# 已存在的附件期望 200
 ```
+
+## 7. Cloudflare Worker
+
+每个树洞可以单独部署一个 Worker，或者在同一个 Worker 中设置
+`MAILBOX_ID`。完整示例见
+[`examples/cloudflare-worker/README.md`](examples/cloudflare-worker/README.md)。
