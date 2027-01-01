@@ -7,5 +7,10 @@ INGEST_URL = "https://mailbox.example.com/api/v1/ingest"
 INGEST_TIMEOUT_MS = "20000"
 MAX_RAW_BYTES = "26214400"
 
+# Optional: send different recipient domains to different backends.
+# Used only when INGEST_URL is not enough; no KV binding is needed.
+# INGEST_ROUTES = '{"a.example.com":"https://mail-a.example.com/api/v1/ingest","b.example.com":{"url":"https://mail-b.example.com/api/v1/ingest","tokenEnv":"INGEST_TOKEN_B"}}'
+
 # Never put the token in this file. Set it as a secret instead:
 #   wrangler secret put INGEST_TOKEN
+#   wrangler secret put INGEST_TOKEN_B   # only when used by INGEST_ROUTES

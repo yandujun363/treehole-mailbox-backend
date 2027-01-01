@@ -194,6 +194,6 @@ curl -H 'Host: <internal-host>' \
 
 ## Cloudflare Worker
 
-一个 Worker 即可服务后端的所有邮箱。它从 `message.to` 自动提取收件邮箱并发送 `X-Mailbox-Email`。
+一个 Worker 即可服务后端的所有邮箱，也可以按收件邮箱域名把邮件转发到不同后端。它从 `message.to` 自动提取收件邮箱并发送 `X-Mailbox-Email`；跨后端路由用 `INGEST_ROUTES` 环境变量配置，不需要 KV。
 
 示例见 [`examples/cloudflare-worker/`](../examples/cloudflare-worker/README.md)。

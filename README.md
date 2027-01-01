@@ -14,6 +14,7 @@
 - annex 按附件内容哈希命名，可由 nginx `alias` 直接提供。
 - 收稿接口返回 `202`，解析和落盘在后台执行。
 - 只提供收件、归档、删除和读取，不提供发信。
+- Cloudflare Worker 示例可按收件邮箱域名把邮件转发到不同后端，只需要环境变量。
 
 ## 快速开始
 
@@ -164,7 +165,7 @@ npm run migrate:identity -- --from old-id --to mailbox@example.com
 
 示例：[`examples/cloudflare-worker/`](examples/cloudflare-worker/README.md)。
 
-Worker 从 `message.to` 提取基础邮箱地址并发送 `X-Mailbox-Email`，不需要为每个邮箱配置静态 ID。
+Worker 从 `message.to` 提取基础邮箱地址并发送 `X-Mailbox-Email`，一个 Worker 可以服务多个邮箱。需要按收件邮箱域名转发到不同后端时，用 `INGEST_ROUTES` 环境变量配置映射，不需要 KV。
 
 ## 安全
 
