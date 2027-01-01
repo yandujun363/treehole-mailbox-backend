@@ -1,6 +1,6 @@
 {
   "name": "treehole-mailbox-backend",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "Receive-only multi-mailbox backend for treeholes: raw .eml plus pre-extracted annex files on disk, SQLite index.",
@@ -13,6 +13,7 @@
     "start:env": "node --env-file=.env src/server.js",
     "dev": "node --watch src/server.js",
     "migrate:data": "node --env-file-if-exists=.env scripts/migrate-data.js",
+    "migrate:identity": "node --env-file-if-exists=.env scripts/migrate-mailbox-email.js",
     "test": "node --test"
   },
   "dependencies": {

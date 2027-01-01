@@ -10,12 +10,12 @@ export function sha256Hex(input) {
 }
 
 /**
- * Stable on-disk directory name for a mailbox. The API/mailbox id is the
- * canonical identity; hashing it keeps directory names filesystem-safe and
- * avoids leaking mailbox addresses in paths.
- * @param {string} mailboxId
+ * Stable on-disk directory name for a mailbox. The mailbox email address is
+ * the canonical identity; hashing it keeps directory names filesystem-safe
+ * and avoids leaking mailbox addresses in paths.
+ * @param {string} mailboxEmail
  * @returns {string}
  */
-export function mailboxHash(mailboxId) {
-  return sha256Hex(String(mailboxId));
+export function mailboxHash(mailboxEmail) {
+  return sha256Hex(String(mailboxEmail));
 }

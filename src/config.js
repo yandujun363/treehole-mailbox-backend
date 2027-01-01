@@ -3,7 +3,7 @@ import path from 'node:path';
 import { mailboxHash } from './hash.js';
 
 const DEFAULT_CATEGORIES = 'life,tech,uncategorized';
-const MAILBOX_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+$/;
 
 function parseCategories(value) {
   const names = new Set();
@@ -37,33 +37,32 @@ function parseMode(value, fallback) {
     : fallback;
 }
 
+export function normalizeEmail(value) {
+  const email = String(value ?? '').trim().toLowerCase();
+  if (!EMAIL_RE.test(email)) {
+    throw new Error(`invalid mailbox email: ${JSON.stringify(value)}`);
+  }
+  return email;
+}
+
 function normalizeMailbox(entry, fallbackCategories) {
   if (!entry || typeof entry !== 'object') {
     throw new Error('mailbox configuration entries must be objects');
   }
-  const id = String(entry.id ?? '').trim();
-  if (!MAILBOX_ID_RE.test(id)) {
-    throw new Error(
-      `invalid mailbox id: ${JSON.stringify(id)} (expected ${MAILBOX_ID_RE})`,
-    );
-  }
-
-  const email = String(entry.email ?? '').trim();
-  if (!email) throw new Error(`mailbox ${id} is missing an email address`);
+  const email = normalizeEmail(entry.email);
   const domain =
     String(entry.domain ?? '').trim() ||
     email.split('@')[1] ||
     'example.com';
-  const name = String(entry.name ?? '').trim() || email.split('@')[0] || id;
+  const name = String(entry.name ?? '').trim() || email.split('@')[0] || email;
   const categories = parseCategories(entry.categories ?? fallbackCategories);
 
   return {
-    id,
     email,
     name,
     domain,
     categories,
-    hash: mailboxHash(id),
+    hash: mailboxHash(email),
   };
 }
 
@@ -111,7 +110,6 @@ export function loadConfig(env = process.env) {
     mailboxes = [
       normalizeMailbox(
         {
-          id: env.TREEHOLE_MAILBOX_ID || 'treehole',
           email: env.TREEHOLE_MAILBOX_EMAIL || 'treehole@example.com',
           name: env.TREEHOLE_MAILBOX_NAME || '树洞收件箱',
           domain: env.TREEHOLE_DOMAIN || undefined,
@@ -134,22 +132,22 @@ export function loadConfig(env = process.env) {
 
   const seen = new Set();
   for (const mailbox of mailboxes) {
-    if (seen.has(mailbox.id)) {
-      throw new Error(`duplicate mailbox id: ${mailbox.id}`);
+    if (seen.has(mailbox.email)) {
+      throw new Error(`duplicate mailbox email: ${mailbox.email}`);
     }
-    seen.add(mailbox.id);
+    seen.add(mailbox.email);
   }
-  const mailboxById = new Map(mailboxes.map((mailbox) => [mailbox.id, mailbox]));
-
-  const envMailboxId = String(env.TREEHOLE_MAILBOX_ID ?? '').trim();
-  const defaultMailboxId =
-    envMailboxId && mailboxById.has(envMailboxId)
-      ? envMailboxId
-      : mailboxes.length === 1
-        ? mailboxes[0].id
-        : null;
-  const primary =
-    (defaultMailboxId && mailboxById.get(defaultMailboxId)) || mailboxes[0];
+  const mailboxByEmail = new Map(
+    mailboxes.map((mailbox) => [mailbox.email, mailbox]),
+  );
+  const findMailbox = (value) => {
+    try {
+      return mailboxByEmail.get(normalizeEmail(value)) ?? null;
+    } catch {
+      return null;
+    }
+  };
+  const primary = mailboxes[0];
 
   const annexUrlPrefix = normalizeUrlPrefix(env.TREEHOLE_ANNEX_URL_PREFIX);
 
@@ -159,11 +157,10 @@ export function loadConfig(env = process.env) {
     dataDir,
     dbPath,
     mailboxes,
-    mailboxById,
-    defaultMailboxId,
-    // Convenience aliases for the default (or first) mailbox. Prefer
-    // `mailboxById` in new code.
-    mailboxId: primary.id,
+    mailboxByEmail,
+    findMailbox,
+    // Convenience aliases for the first mailbox. Prefer `mailboxByEmail` or
+    // `findMailbox` in new code.
     mailboxName: primary.name,
     mailboxEmail: primary.email,
     domain: primary.domain,

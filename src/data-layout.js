@@ -6,7 +6,7 @@ import path from 'node:path';
  * destination are kept (content-addressed paths should be identical) and the
  * duplicate source file is discarded.
  */
-function moveInto(src, dest) {
+export function movePathInto(src, dest) {
   if (!fs.existsSync(src)) return false;
   if (!fs.existsSync(dest)) {
     fs.mkdirSync(path.dirname(dest), { recursive: true });
@@ -21,7 +21,7 @@ function moveInto(src, dest) {
   fs.mkdirSync(dest, { recursive: true });
   let moved = false;
   for (const entry of fs.readdirSync(src)) {
-    if (moveInto(path.join(src, entry), path.join(dest, entry))) moved = true;
+    if (movePathInto(path.join(src, entry), path.join(dest, entry))) moved = true;
   }
   try {
     fs.rmdirSync(src);
@@ -36,46 +36,45 @@ function moveInto(src, dest) {
  *   data/mail -> data/<mailboxHash>/mail
  *   data/tmp  -> data/<mailboxHash>/tmp
  *
- * Refuses to guess when several mailboxes are configured and no default
- * mailbox is set; run `npm run migrate:data -- --mailbox <id>` instead.
+ * Refuses to guess when several mailboxes are configured; run
+ * `npm run migrate:data -- --mailbox <email>` instead.
  */
-export function migrateLegacyDataLayout({ config, logger, mailboxId }) {
+export function migrateLegacyDataLayout({ config, logger, mailboxEmail }) {
   const legacyMail = path.join(config.dataDir, 'mail');
   const legacyTmp = path.join(config.dataDir, 'tmp');
   if (!fs.existsSync(legacyMail) && !fs.existsSync(legacyTmp)) {
     return { migrated: false, moved: [] };
   }
 
-  const targetId =
-    mailboxId ||
-    config.defaultMailboxId ||
-    (config.mailboxes.length === 1 ? config.mailboxes[0].id : null);
-  if (!targetId) {
+  const targetEmail =
+    mailboxEmail ||
+    (config.mailboxes.length === 1 ? config.mailboxes[0].email : null);
+  if (!targetEmail) {
     throw new Error(
       'legacy data layout (data/mail) detected with multiple mailboxes; ' +
-        'run "npm run migrate:data -- --mailbox <id>" to move it explicitly',
+        'run "npm run migrate:data -- --mailbox <email>" to move it explicitly',
     );
   }
 
-  const mailbox = config.mailboxById.get(targetId);
+  const mailbox = config.findMailbox(targetEmail);
   if (!mailbox) {
-    throw new Error(`unknown mailbox id: ${targetId}`);
+    throw new Error(`unknown mailbox email: ${targetEmail}`);
   }
   const mailboxDir = path.join(config.dataDir, mailbox.hash);
   fs.mkdirSync(mailboxDir, { recursive: true });
   const moved = [];
   if (fs.existsSync(legacyMail)) {
-    moveInto(legacyMail, path.join(mailboxDir, 'mail'));
+    movePathInto(legacyMail, path.join(mailboxDir, 'mail'));
     moved.push('mail');
   }
   if (fs.existsSync(legacyTmp)) {
-    moveInto(legacyTmp, path.join(mailboxDir, 'tmp'));
+    movePathInto(legacyTmp, path.join(mailboxDir, 'tmp'));
     moved.push('tmp');
   }
   if (moved.length > 0) {
     logger.info(
-      `migrated legacy data layout into mailbox "${mailbox.id}" (${moved.join(', ')})`,
+      `migrated legacy data layout into mailbox "${mailbox.email}" (${moved.join(', ')})`,
     );
   }
-  return { migrated: moved.length > 0, mailboxId: mailbox.id, moved };
+  return { migrated: moved.length > 0, mailboxEmail: mailbox.email, moved };
 }

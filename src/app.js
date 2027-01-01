@@ -80,7 +80,7 @@ function isAnnexRelativePath(relPath, config) {
 
 export function createApp({ config, store, storage, ingestor, logger }) {
   const mailboxView = (mailbox) => {
-    const raw = store.getMeta(`mailbox:${mailbox.id}:settings`);
+    const raw = store.getMeta(`mailbox:${mailbox.email}:settings`);
     let settings;
     if (raw) {
       try {
@@ -90,7 +90,6 @@ export function createApp({ config, store, storage, ingestor, logger }) {
       }
     }
     return {
-      id: mailbox.id,
       email: mailbox.email,
       name: mailbox.name,
       ...(settings !== undefined ? { settings } : {}),
@@ -122,10 +121,10 @@ export function createApp({ config, store, storage, ingestor, logger }) {
     archived: Boolean(row.archived_at),
   });
 
-  const loadIndexedRow = (mailboxId, emailId) => {
+  const loadIndexedRow = (mailboxEmail, emailId) => {
     const row = store.findById(emailId);
     if (!row) return null;
-    if (row.mailbox_id !== mailboxId) return null;
+    if (row.mailbox_id !== mailboxEmail) return null;
     if (row.status !== 'indexed') return null;
     return row;
   };
@@ -134,7 +133,7 @@ export function createApp({ config, store, storage, ingestor, logger }) {
     res.setHeader('Access-Control-Allow-Origin', config.corsOrigin);
     res.setHeader(
       'Access-Control-Allow-Headers',
-      'Authorization, Content-Type, X-Category, X-Mailbox-Id',
+      'Authorization, Content-Type, X-Category, X-Mailbox-Email',
     );
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
 
@@ -167,14 +166,14 @@ export function createApp({ config, store, storage, ingestor, logger }) {
       const result = ingestor.ingest({
         raw,
         requestedCategory,
-        mailboxId: mailbox.id,
+        mailboxId: mailbox.email,
       });
       return sendJson(res, 202, {
         accepted: true,
         id: result.id,
         duplicate: result.duplicate,
         status: result.status,
-        mailbox_id: mailbox.id,
+        mailbox_email: mailbox.email,
       });
     };
 
@@ -227,23 +226,23 @@ export function createApp({ config, store, storage, ingestor, logger }) {
 
       if (method === 'POST' && pathname === '/api/v1/ingest') {
         const headerMailbox =
-          typeof req.headers['x-mailbox-id'] === 'string'
-            ? req.headers['x-mailbox-id'].trim()
+          typeof req.headers['x-mailbox-email'] === 'string'
+            ? req.headers['x-mailbox-email'].trim()
             : '';
         let mailbox;
         if (headerMailbox) {
-          mailbox = config.mailboxById.get(headerMailbox);
+          mailbox = config.findMailbox(headerMailbox);
           if (!mailbox) return sendError(res, 404, 'mailbox not found');
-        } else if (config.defaultMailboxId) {
-          mailbox = config.mailboxById.get(config.defaultMailboxId);
+        } else if (config.mailboxes.length === 1) {
+          mailbox = config.mailboxes[0];
         }
-        if (!mailbox) return sendError(res, 400, 'mailbox id required');
+        if (!mailbox) return sendError(res, 400, 'mailbox email required');
         return await ingestInto(mailbox);
       }
 
       const ingestMatch = /^\/api\/v1\/mailboxes\/([^/]+)\/ingest$/.exec(pathname);
       if (method === 'POST' && ingestMatch) {
-        const mailbox = config.mailboxById.get(decodeURIComponent(ingestMatch[1]));
+        const mailbox = config.findMailbox(decodeURIComponent(ingestMatch[1]));
         if (!mailbox) return sendError(res, 404, 'mailbox not found');
         return await ingestInto(mailbox);
       }
@@ -254,9 +253,7 @@ export function createApp({ config, store, storage, ingestor, logger }) {
         return sendJson(res, 200, {
           domains,
           emailAddresses: config.mailboxes.map((mailbox) => mailbox.email),
-          mailboxId: config.defaultMailboxId,
-          mailboxes: config.mailboxes.map(({ id, email, name }) => ({
-            id,
+          mailboxes: config.mailboxes.map(({ email, name }) => ({
             email,
             name,
           })),
@@ -271,7 +268,7 @@ export function createApp({ config, store, storage, ingestor, logger }) {
       let match = /^\/api\/v1\/mailboxes\/([^/]+)$/.exec(pathname);
       if (match) {
         if (!authRead()) return;
-        const mailbox = config.mailboxById.get(decodeURIComponent(match[1]));
+        const mailbox = config.findMailbox(decodeURIComponent(match[1]));
         if (!mailbox) return sendError(res, 404, 'mailbox not found');
         if (method === 'GET') return sendJson(res, 200, mailboxView(mailbox));
         if (method === 'PUT') {
@@ -281,7 +278,7 @@ export function createApp({ config, store, storage, ingestor, logger }) {
               ? body.settings
               : body;
           store.setMeta(
-            `mailbox:${mailbox.id}:settings`,
+            `mailbox:${mailbox.email}:settings`,
             JSON.stringify(settings ?? null),
           );
           return sendJson(res, 200, mailboxView(mailbox));
@@ -292,14 +289,14 @@ export function createApp({ config, store, storage, ingestor, logger }) {
       match = /^\/api\/v1\/mailboxes\/([^/]+)\/folders$/.exec(pathname);
       if (match) {
         if (!authRead()) return;
-        const mailbox = config.mailboxById.get(decodeURIComponent(match[1]));
+        const mailbox = config.findMailbox(decodeURIComponent(match[1]));
         if (!mailbox) return sendError(res, 404, 'mailbox not found');
 
         if (method === 'GET') {
           const counts = new Map(
-            store.folderCounts(mailbox.id).map((row) => [row.category, row]),
+            store.folderCounts(mailbox.email).map((row) => [row.category, row]),
           );
-          const folders = store.listCategories(mailbox.id).map((category) => {
+          const folders = store.listCategories(mailbox.email).map((category) => {
             const count = counts.get(category.name) || { total: 0, unread: 0 };
             return {
               id: category.name,
@@ -318,10 +315,10 @@ export function createApp({ config, store, storage, ingestor, logger }) {
           if (RESERVED_FOLDERS.has(name)) {
             return sendError(res, 400, 'reserved category name');
           }
-          if (store.categoryExists(mailbox.id, name)) {
+          if (store.categoryExists(mailbox.email, name)) {
             return sendError(res, 409, 'category already exists');
           }
-          store.addCategory(mailbox.id, name);
+          store.addCategory(mailbox.email, name);
           return sendJson(res, 201, {
             id: name,
             name: displayFolderName(name),
@@ -336,20 +333,20 @@ export function createApp({ config, store, storage, ingestor, logger }) {
       match = /^\/api\/v1\/mailboxes\/([^/]+)\/folders\/([^/]+)$/.exec(pathname);
       if (match) {
         if (!authRead()) return;
-        const mailbox = config.mailboxById.get(decodeURIComponent(match[1]));
+        const mailbox = config.findMailbox(decodeURIComponent(match[1]));
         const name = decodeURIComponent(match[2]).toLowerCase();
         if (!mailbox) return sendError(res, 404, 'mailbox not found');
         if (method !== 'DELETE') return sendError(res, 405, 'method not allowed');
         if (name === UNCATEGORIZED) {
           return sendError(res, 400, 'uncategorized category cannot be removed');
         }
-        if (!store.categoryExists(mailbox.id, name)) {
+        if (!store.categoryExists(mailbox.email, name)) {
           return sendError(res, 404, 'category not found');
         }
-        if (store.countByCategory(mailbox.id, name) > 0) {
+        if (store.countByCategory(mailbox.email, name) > 0) {
           return sendError(res, 409, 'category is not empty');
         }
-        store.removeCategory(mailbox.id, name);
+        store.removeCategory(mailbox.email, name);
         res.writeHead(204);
         res.end();
         return;
@@ -358,7 +355,7 @@ export function createApp({ config, store, storage, ingestor, logger }) {
       match = /^\/api\/v1\/mailboxes\/([^/]+)\/(?:emails|search)$/.exec(pathname);
       if (match && method === 'GET') {
         if (!authRead()) return;
-        const mailbox = config.mailboxById.get(decodeURIComponent(match[1]));
+        const mailbox = config.findMailbox(decodeURIComponent(match[1]));
         if (!mailbox) return sendError(res, 404, 'mailbox not found');
 
         const folder = (url.searchParams.get('folder') || 'inbox')
@@ -379,7 +376,7 @@ export function createApp({ config, store, storage, ingestor, logger }) {
         );
 
         const rows = store.listMessages({
-          mailboxId: mailbox.id,
+          mailboxId: mailbox.email,
           category: folder,
           search,
           archivedOnly,
@@ -387,7 +384,7 @@ export function createApp({ config, store, storage, ingestor, logger }) {
           offset: (page - 1) * limit,
         });
         const totalCount = store.countMessages({
-          mailboxId: mailbox.id,
+          mailboxId: mailbox.email,
           category: folder,
           search,
           archivedOnly,
@@ -403,10 +400,10 @@ export function createApp({ config, store, storage, ingestor, logger }) {
       match = /^\/api\/v1\/mailboxes\/([^/]+)\/emails\/([^/]+)$/.exec(pathname);
       if (match) {
         if (!authRead()) return;
-        const mailbox = config.mailboxById.get(decodeURIComponent(match[1]));
+        const mailbox = config.findMailbox(decodeURIComponent(match[1]));
         const emailId = decodeURIComponent(match[2]);
         if (!mailbox) return sendError(res, 404, 'mailbox not found');
-        const row = loadIndexedRow(mailbox.id, emailId);
+        const row = loadIndexedRow(mailbox.email, emailId);
         if (!row) return sendError(res, 404, 'email not found');
 
         if (method === 'GET') {
@@ -438,7 +435,7 @@ export function createApp({ config, store, storage, ingestor, logger }) {
             return sendError(res, 400, 'nothing to update');
           }
           store.updateFlags(emailId, patch);
-          const fresh = loadIndexedRow(mailbox.id, emailId);
+          const fresh = loadIndexedRow(mailbox.email, emailId);
           return sendJson(res, 200, mapRow(fresh, mailbox));
         }
 
@@ -468,12 +465,12 @@ export function createApp({ config, store, storage, ingestor, logger }) {
         );
       if (match && method === 'POST') {
         if (!authRead()) return;
-        const mailbox = config.mailboxById.get(decodeURIComponent(match[1]));
+        const mailbox = config.findMailbox(decodeURIComponent(match[1]));
         const emailId = decodeURIComponent(match[2]);
         const action = match[3];
         if (!mailbox) return sendError(res, 404, 'mailbox not found');
         const row = store.findById(emailId);
-        if (!row || row.mailbox_id !== mailbox.id || row.status !== 'indexed') {
+        if (!row || row.mailbox_id !== mailbox.email || row.status !== 'indexed') {
           return sendError(res, 404, 'email not found');
         }
         if (action === 'archive') {
@@ -489,10 +486,10 @@ export function createApp({ config, store, storage, ingestor, logger }) {
       match = /^\/api\/v1\/mailboxes\/([^/]+)\/emails\/([^/]+)\/raw$/.exec(pathname);
       if (match && method === 'GET') {
         if (!authRead()) return;
-        const mailbox = config.mailboxById.get(decodeURIComponent(match[1]));
+        const mailbox = config.findMailbox(decodeURIComponent(match[1]));
         const emailId = decodeURIComponent(match[2]);
         if (!mailbox) return sendError(res, 404, 'mailbox not found');
-        const row = loadIndexedRow(mailbox.id, emailId);
+        const row = loadIndexedRow(mailbox.email, emailId);
         if (!row) return sendError(res, 404, 'email not found');
         const raw = await storage.readRelative(row.storage_path);
         return sendBuffer(res, 200, raw, {
@@ -506,15 +503,15 @@ export function createApp({ config, store, storage, ingestor, logger }) {
       );
       if (match && method === 'GET') {
         if (!authRead()) return;
-        const mailbox = config.mailboxById.get(decodeURIComponent(match[1]));
+        const mailbox = config.findMailbox(decodeURIComponent(match[1]));
         const emailId = decodeURIComponent(match[2]);
         if (!mailbox) return sendError(res, 404, 'mailbox not found');
-        const row = loadIndexedRow(mailbox.id, emailId);
+        const row = loadIndexedRow(mailbox.email, emailId);
         if (!row) return sendError(res, 404, 'email not found');
         const view = await ensureStoredView(row, { config, store, storage });
         return sendJson(res, 200, {
           id: row.id,
-          mailbox_id: row.mailbox_id,
+          mailbox_email: row.mailbox_id,
           category: row.category,
           from: formatSender(row.from_name, row.from_addr),
           to: row.to_addr,
@@ -534,11 +531,11 @@ export function createApp({ config, store, storage, ingestor, logger }) {
         );
       if (match && method === 'GET') {
         if (!authRead()) return;
-        const mailbox = config.mailboxById.get(decodeURIComponent(match[1]));
+        const mailbox = config.findMailbox(decodeURIComponent(match[1]));
         const emailId = decodeURIComponent(match[2]);
         const attachmentId = decodeURIComponent(match[3]);
         if (!mailbox) return sendError(res, 404, 'mailbox not found');
-        const row = loadIndexedRow(mailbox.id, emailId);
+        const row = loadIndexedRow(mailbox.email, emailId);
         if (!row) return sendError(res, 404, 'email not found');
         const view = await ensureStoredView(row, { config, store, storage });
         const index = view.attachments.findIndex(

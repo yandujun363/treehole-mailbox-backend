@@ -33,11 +33,11 @@ test('ingest, index, read, deduplicate and route unknown categories', async (t) 
     });
 
   const list = (folder, token = READ_TOKEN) =>
-    fetch(`${base}/api/v1/mailboxes/treehole/emails?folder=${folder}`, {
+    fetch(`${base}/api/v1/mailboxes/treehole@example.com/emails?folder=${folder}`, {
       headers: { Authorization: `Bearer ${token}` },
     }).then((response) => response.json());
 
-  assert.equal((await fetch(`${base}/api/v1/mailboxes/treehole/emails`)).status, 401);
+  assert.equal((await fetch(`${base}/api/v1/mailboxes/treehole@example.com/emails`)).status, 401);
   assert.equal(
     (await ingest(rawTextMessage({ subject: 'x', body: 'x', messageId: 'x' }), 'tech', 'bad')).status,
     401,
@@ -53,7 +53,7 @@ test('ingest, index, read, deduplicate and route unknown categories', async (t) 
   const firstBody = await firstResponse.json();
   assert.equal(firstBody.accepted, true);
   assert.equal(firstBody.duplicate, false);
-  assert.equal(firstBody.mailbox_id, 'treehole');
+  assert.equal(firstBody.mailbox_email, 'treehole@example.com');
 
   const firstList = await waitFor(async () => {
     const data = await list('tech');
@@ -65,13 +65,13 @@ test('ingest, index, read, deduplicate and route unknown categories', async (t) 
   assert.equal(email.folder_id, 'tech');
   assert.equal(email.has_attachments, true);
 
-  const folders = await fetch(`${base}/api/v1/mailboxes/treehole/folders`, {
+  const folders = await fetch(`${base}/api/v1/mailboxes/treehole@example.com/folders`, {
     headers: auth,
   }).then((response) => response.json());
   assert.equal(folders.find((folder) => folder.id === 'tech').totalCount, 1);
   assert.ok(folders.find((folder) => folder.id === 'uncategorized'));
 
-  const detail = await fetch(`${base}/api/v1/mailboxes/treehole/emails/${email.id}`, {
+  const detail = await fetch(`${base}/api/v1/mailboxes/treehole@example.com/emails/${email.id}`, {
     headers: auth,
   }).then((response) => response.json());
   assert.match(detail.body, /hello treehole/);
@@ -103,20 +103,20 @@ test('ingest, index, read, deduplicate and route unknown categories', async (t) 
   );
 
   const rawResponse = await fetch(
-    `${base}/api/v1/mailboxes/treehole/emails/${email.id}/raw`,
+    `${base}/api/v1/mailboxes/treehole@example.com/emails/${email.id}/raw`,
     { headers: auth },
   );
   assert.equal(rawResponse.headers.get('content-type'), 'message/rfc822');
   assert.match(await rawResponse.text(), /hello treehole/);
 
   const headers = await fetch(
-    `${base}/api/v1/mailboxes/treehole/emails/${email.id}/headers`,
+    `${base}/api/v1/mailboxes/treehole@example.com/emails/${email.id}/headers`,
     { headers: auth },
   ).then((response) => response.json());
   assert.equal(headers.message_id, '<m1@example.com>');
 
   const attachment = await fetch(
-    `${base}/api/v1/mailboxes/treehole/emails/${email.id}/attachments/${detail.attachments[0].id}`,
+    `${base}/api/v1/mailboxes/treehole@example.com/emails/${email.id}/attachments/${detail.attachments[0].id}`,
     { headers: auth },
   );
   assert.equal(attachment.status, 200);
@@ -159,7 +159,7 @@ test('ingest, index, read, deduplicate and route unknown categories', async (t) 
   );
 
   // Read flag update, archive (hide) and unarchive.
-  const put = await fetch(`${base}/api/v1/mailboxes/treehole/emails/${email.id}`, {
+  const put = await fetch(`${base}/api/v1/mailboxes/treehole@example.com/emails/${email.id}`, {
     method: 'PUT',
     headers: { ...auth, 'Content-Type': 'application/json' },
     body: JSON.stringify({ read: true, starred: true }),
@@ -170,7 +170,7 @@ test('ingest, index, read, deduplicate and route unknown categories', async (t) 
   assert.equal(updated.starred, true);
 
   const archive = await fetch(
-    `${base}/api/v1/mailboxes/treehole/emails/${email.id}/archive`,
+    `${base}/api/v1/mailboxes/treehole@example.com/emails/${email.id}/archive`,
     { method: 'POST', headers: auth },
   );
   assert.equal(archive.status, 204);
@@ -178,19 +178,19 @@ test('ingest, index, read, deduplicate and route unknown categories', async (t) 
 
   // Archived detail stays readable by ID (archive page / pinned OBS links).
   const archivedDetail = await fetch(
-    `${base}/api/v1/mailboxes/treehole/emails/${email.id}`,
+    `${base}/api/v1/mailboxes/treehole@example.com/emails/${email.id}`,
     { headers: auth },
   );
   assert.equal(archivedDetail.status, 200);
   assert.equal((await archivedDetail.json()).archived, true);
   const archivedList = await fetch(
-    `${base}/api/v1/mailboxes/treehole/emails?folder=tech&archived=1`,
+    `${base}/api/v1/mailboxes/treehole@example.com/emails?folder=tech&archived=1`,
     { headers: auth },
   ).then((response) => response.json());
   assert.equal(archivedList.totalCount, 1);
 
   const unarchive = await fetch(
-    `${base}/api/v1/mailboxes/treehole/emails/${email.id}/unarchive`,
+    `${base}/api/v1/mailboxes/treehole@example.com/emails/${email.id}/unarchive`,
     { method: 'POST', headers: auth },
   );
   assert.equal(unarchive.status, 204);
@@ -198,7 +198,7 @@ test('ingest, index, read, deduplicate and route unknown categories', async (t) 
 
   // Deleting an active (non-archived) email is refused.
   const deleteActive = await fetch(
-    `${base}/api/v1/mailboxes/treehole/emails/${email.id}`,
+    `${base}/api/v1/mailboxes/treehole@example.com/emails/${email.id}`,
     { method: 'DELETE', headers: auth },
   );
   assert.equal(deleteActive.status, 409);
@@ -206,7 +206,7 @@ test('ingest, index, read, deduplicate and route unknown categories', async (t) 
   // True deletion is allowed only after archiving again; it removes the
   // index row, the raw .eml and the unreferenced annex file.
   const archiveAgain = await fetch(
-    `${base}/api/v1/mailboxes/treehole/emails/${email.id}/archive`,
+    `${base}/api/v1/mailboxes/treehole@example.com/emails/${email.id}/archive`,
     { method: 'POST', headers: auth },
   );
   assert.equal(archiveAgain.status, 204);
@@ -216,7 +216,7 @@ test('ingest, index, read, deduplicate and route unknown categories', async (t) 
   assert.equal(fs.existsSync(filePath), true);
   assert.equal(fs.existsSync(path.join(root, annexPath)), true);
 
-  const del = await fetch(`${base}/api/v1/mailboxes/treehole/emails/${email.id}`, {
+  const del = await fetch(`${base}/api/v1/mailboxes/treehole@example.com/emails/${email.id}`, {
     method: 'DELETE',
     headers: auth,
   });
@@ -233,7 +233,7 @@ test('category management validates names and refuses to remove a non-empty cate
   });
 
   const create = (name) =>
-    fetch(`${base}/api/v1/mailboxes/treehole/folders`, {
+    fetch(`${base}/api/v1/mailboxes/treehole@example.com/folders`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name }),
@@ -245,7 +245,7 @@ test('category management validates names and refuses to remove a non-empty cate
   assert.equal((await create('new-category')).status, 409);
   assert.equal(
     (
-      await fetch(`${base}/api/v1/mailboxes/treehole/folders/uncategorized`, {
+      await fetch(`${base}/api/v1/mailboxes/treehole@example.com/folders/uncategorized`, {
         method: 'DELETE',
       })
     ).status,

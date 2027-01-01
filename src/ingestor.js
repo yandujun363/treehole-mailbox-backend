@@ -123,7 +123,7 @@ export class Ingestor {
   async process(id) {
     const row = this.store.findById(id);
     if (!row || row.status !== 'pending') return;
-    if (!this.config.mailboxById.has(row.mailbox_id)) {
+    if (!this.config.mailboxByEmail.has(row.mailbox_id)) {
       this.store.markFailed(id, `unknown mailbox: ${row.mailbox_id}`);
       return;
     }

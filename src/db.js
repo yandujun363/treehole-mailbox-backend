@@ -159,7 +159,7 @@ function getColumns(db, table) {
  * a per-mailbox unique constraint. SQLite cannot drop an inline UNIQUE
  * constraint, so the table is rebuilt once.
  */
-function migrateToMultiMailbox(db, defaultMailboxId) {
+function migrateToMultiMailbox(db, defaultMailboxEmail) {
   if (!tableExists(db, 'messages')) return;
   const version = Number(
     db.prepare('PRAGMA user_version').get()?.user_version ?? 0,
@@ -180,7 +180,7 @@ function migrateToMultiMailbox(db, defaultMailboxId) {
     for (const column of MESSAGE_COLUMNS) {
       if (column === 'mailbox_id' && !oldMessageColumns.includes(column)) {
         selectExpressions.push('?');
-        params.push(defaultMailboxId || 'treehole');
+        params.push(defaultMailboxEmail || 'treehole@example.com');
       } else if (
         column === 'archived_at' &&
         !oldMessageColumns.includes('archived_at')
@@ -216,7 +216,7 @@ function migrateToMultiMailbox(db, defaultMailboxId) {
       db.prepare(
         `INSERT INTO categories (mailbox_id, name, created_at)
          SELECT ?, name, created_at FROM categories_old`,
-      ).run(defaultMailboxId || 'treehole');
+      ).run(defaultMailboxEmail || 'treehole@example.com');
       db.exec('DROP TABLE categories_old');
     }
 
@@ -240,12 +240,15 @@ function migrateToMultiMailbox(db, defaultMailboxId) {
   }
 }
 
-export function openDatabase(dbPath, { defaultMailboxId = 'treehole' } = {}) {
+export function openDatabase(
+  dbPath,
+  { defaultMailboxEmail = 'treehole@example.com' } = {},
+) {
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   const db = new DatabaseSync(dbPath);
   db.exec('PRAGMA journal_mode = WAL;');
   db.exec('PRAGMA synchronous = NORMAL;');
-  migrateToMultiMailbox(db, defaultMailboxId);
+  migrateToMultiMailbox(db, defaultMailboxEmail);
   db.exec(SCHEMA);
   db.exec('PRAGMA user_version = 2');
   return db;

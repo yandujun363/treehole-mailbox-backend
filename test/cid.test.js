@@ -33,7 +33,7 @@ test('inline images are written to annex and CID URLs are rewritten', async (t) 
   });
 
   const detail = await fetch(
-    `${base}/api/v1/mailboxes/treehole/emails/${row.id}`,
+    `${base}/api/v1/mailboxes/treehole@example.com/emails/${row.id}`,
   ).then((r) => r.json());
   assert.equal(detail.attachments.length, 1);
   const attachment = detail.attachments[0];

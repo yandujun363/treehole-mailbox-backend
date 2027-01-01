@@ -38,15 +38,15 @@ export async function startBackend(t, env = {}) {
   });
   ensureDataDirs(config);
   const db = openDatabase(config.dbPath, {
-    defaultMailboxId: config.defaultMailboxId || config.mailboxId,
+    defaultMailboxEmail: config.mailboxes[0].email,
   });
   t.after(() => db.close());
   const store = new Store(db);
   for (const mailbox of config.mailboxes) {
-    store.seedCategories(mailbox.id, mailbox.categories);
+    store.seedCategories(mailbox.email, mailbox.categories);
   }
   const storage = createStorage(config);
-  storage.ensure(config.mailboxes.map((mailbox) => mailbox.id));
+  storage.ensure(config.mailboxes.map((mailbox) => mailbox.email));
   const ingestor = new Ingestor({
     config,
     store,

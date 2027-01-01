@@ -4,10 +4,6 @@ compatibility_date = "2026-12-01"
 
 [vars]
 INGEST_URL = "https://mailbox.example.com/api/v1/ingest"
-# For a multi-mailbox backend either set MAILBOX_ID here (sent as
-# X-Mailbox-Id) or point INGEST_URL at
-# https://mailbox.example.com/api/v1/mailboxes/<mailbox-id>/ingest
-MAILBOX_ID = "treehole"
 INGEST_TIMEOUT_MS = "20000"
 MAX_RAW_BYTES = "26214400"
 

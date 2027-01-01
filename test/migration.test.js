@@ -74,13 +74,23 @@ test('legacy single-mailbox data dir and database are migrated', async (t) => {
          status, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, 'indexed', ?, ?)`,
     )
-    .run('legacy-id', 'treehole', 'tech', contentHash, rawHash, 1000, oldRel, 1, 1);
+    .run(
+      'legacy-id',
+      'treehole@example.com',
+      'tech',
+      contentHash,
+      rawHash,
+      1000,
+      oldRel,
+      1,
+      1,
+    );
   oldDb.close();
 
   const config = loadConfig({ TREEHOLE_DATA_DIR: root });
   ensureDataDirs(config);
   const db = openDatabase(config.dbPath, {
-    defaultMailboxId: config.defaultMailboxId || config.mailboxId,
+    defaultMailboxEmail: config.mailboxes[0].email,
   });
   t.after(() => db.close());
 
@@ -88,30 +98,35 @@ test('legacy single-mailbox data dir and database are migrated', async (t) => {
   assert.equal(version, 2);
 
   const store = new Store(db);
-  store.seedCategories('treehole', config.categories);
-  const categories = store.listCategories('treehole').map((row) => row.name);
+  store.seedCategories('treehole@example.com', config.categories);
+  const categories = store
+    .listCategories('treehole@example.com')
+    .map((row) => row.name);
   assert.ok(categories.includes('tech'));
   assert.ok(categories.includes('uncategorized'));
 
   const migrated = store.findById('legacy-id');
-  const hash = mailboxHash('treehole');
+  const hash = mailboxHash('treehole@example.com');
   assert.equal(migrated.storage_path, `${hash}/${oldRel}`);
   assert.equal(migrated.view_json, null);
 
   // Same raw bytes may now be accepted by another mailbox.
   store.insertPending({
     id: 'second-mailbox-id',
-    mailboxId: 'another',
+    mailboxId: 'another@example.com',
     category: 'tech',
     requestedCategory: 'tech',
     rawHash,
     receivedAt: 2000,
   });
-  assert.equal(store.findByRawHash('another', rawHash).id, 'second-mailbox-id');
+  assert.equal(
+    store.findByRawHash('another@example.com', rawHash).id,
+    'second-mailbox-id',
+  );
 
   const result = migrateLegacyDataLayout({ config, logger: silentLogger });
   assert.equal(result.migrated, true);
-  assert.equal(result.mailboxId, 'treehole');
+  assert.equal(result.mailboxEmail, 'treehole@example.com');
   assert.equal(fs.existsSync(path.join(root, 'mail')), false);
   assert.equal(
     fs.existsSync(path.join(root, hash, 'mail', 'tech', '2026', '12', `${contentHash}.eml`)),
@@ -125,7 +140,7 @@ test('legacy single-mailbox data dir and database are migrated', async (t) => {
   // A legacy row without view_json is backfilled on first read: parse once,
   // write annex files and persist the view.
   const storage = createStorage(config);
-  storage.ensure(['treehole']);
+  storage.ensure(['treehole@example.com']);
   const view = await ensureStoredView(store.findById('legacy-id'), {
     config,
     store,

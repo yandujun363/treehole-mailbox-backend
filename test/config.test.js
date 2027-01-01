@@ -7,26 +7,27 @@ import { mailboxHash } from '../src/hash.js';
 import { makeRoot } from './helpers.js';
 
 const MAILBOXES = JSON.stringify([
-  { id: 'alpha', email: 'alpha@example.com', name: 'Alpha', categories: ['tech'] },
-  { id: 'beta', email: 'beta@example.com', name: 'Beta', categories: ['life'] },
+  { email: 'alpha@example.com', name: 'Alpha', categories: ['tech'] },
+  { email: 'beta@example.com', name: 'Beta', categories: ['life'] },
 ]);
 
-test('multiple mailboxes are parsed from JSON and hashed independently', (t) => {
+test('multiple mailboxes are identified by email and hashed independently', (t) => {
   const root = makeRoot(t, 'config-');
   const config = loadConfig({
     TREEHOLE_DATA_DIR: root,
     TREEHOLE_MAILBOXES: MAILBOXES,
   });
   assert.deepEqual(
-    config.mailboxes.map((mailbox) => mailbox.id),
-    ['alpha', 'beta'],
+    config.mailboxes.map((mailbox) => mailbox.email),
+    ['alpha@example.com', 'beta@example.com'],
   );
-  assert.equal(config.mailboxes[0].hash, mailboxHash('alpha'));
-  assert.equal(config.mailboxes[1].hash, mailboxHash('beta'));
-  assert.equal(config.defaultMailboxId, null);
+  assert.equal(config.mailboxes[0].hash, mailboxHash('alpha@example.com'));
+  assert.equal(config.mailboxes[1].hash, mailboxHash('beta@example.com'));
+  assert.equal('id' in config.mailboxes[0], false);
   assert.equal(config.annexUrlPrefix, '/files');
   assert.deepEqual(config.mailboxes[0].categories, ['tech', 'uncategorized']);
   assert.deepEqual(config.mailboxes[1].categories, ['life', 'uncategorized']);
+  assert.equal(config.findMailbox('BETA@example.com').email, 'beta@example.com');
 
   ensureDataDirs(config);
   for (const mailbox of config.mailboxes) {
@@ -34,34 +35,34 @@ test('multiple mailboxes are parsed from JSON and hashed independently', (t) => 
       assert.equal(
         fs.existsSync(path.join(root, mailbox.hash, dir)),
         true,
-        `${mailbox.id}/${dir}`,
+        `${mailbox.email}/${dir}`,
       );
     }
   }
 });
 
-test('explicit default mailbox and annex URL prefix are honored', (t) => {
+test('single mailbox env uses email identity and annex URL prefix is normalized', (t) => {
   const config = loadConfig({
     TREEHOLE_DATA_DIR: makeRoot(t, 'config-prefix-'),
-    TREEHOLE_MAILBOXES: MAILBOXES,
-    TREEHOLE_MAILBOX_ID: 'beta',
+    TREEHOLE_MAILBOX_EMAIL: 'Solo@Example.com',
     TREEHOLE_ANNEX_URL_PREFIX: '/static/mail/',
   });
-  assert.equal(config.defaultMailboxId, 'beta');
-  assert.equal(config.mailboxId, 'beta');
+  assert.equal(config.mailboxEmail, 'solo@example.com');
+  assert.equal(config.findMailbox('solo@example.com').email, 'solo@example.com');
+  assert.equal(config.mailboxes[0].hash, mailboxHash('solo@example.com'));
   assert.equal(config.annexUrlPrefix, '/static/mail');
 });
 
-test('duplicate mailbox ids are rejected', () => {
+test('duplicate mailbox emails are rejected', () => {
   assert.throws(
     () =>
       loadConfig({
         TREEHOLE_MAILBOXES: JSON.stringify([
-          { id: 'same', email: 'a@example.com' },
-          { id: 'same', email: 'b@example.com' },
+          { email: 'same@example.com' },
+          { email: 'SAME@example.com' },
         ]),
       }),
-    /duplicate mailbox id/,
+    /duplicate mailbox email/,
   );
 });
 

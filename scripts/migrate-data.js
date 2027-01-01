@@ -5,7 +5,7 @@
  *
  * Usage:
  *   npm run migrate:data
- *   npm run migrate:data -- --mailbox <id>
+ *   npm run migrate:data -- --mailbox <email>
  *   npm run migrate:data -- --no-backfill
  */
 import { loadConfig, ensureDataDirs } from '../src/config.js';
@@ -28,7 +28,7 @@ function parseArgs(argv) {
       args.backfill = false;
     } else if (arg === '--help' || arg === '-h') {
       console.log(
-        'Usage: node scripts/migrate-data.js [--mailbox <id>] [--no-backfill]',
+        'Usage: node scripts/migrate-data.js [--mailbox <email>] [--no-backfill]',
       );
       process.exit(0);
     } else {
@@ -42,8 +42,9 @@ const args = parseArgs(process.argv.slice(2));
 const config = loadConfig();
 ensureDataDirs(config);
 
-if (args.mailbox && !config.mailboxById.has(args.mailbox)) {
-  logger.error(`unknown mailbox id: ${args.mailbox}`);
+const selectedMailbox = args.mailbox ? config.findMailbox(args.mailbox) : null;
+if (args.mailbox && !selectedMailbox) {
+  logger.error(`unknown mailbox email: ${args.mailbox}`);
   process.exit(1);
 }
 
@@ -52,7 +53,7 @@ try {
   migration = migrateLegacyDataLayout({
     config,
     logger,
-    mailboxId: args.mailbox || undefined,
+    mailboxEmail: selectedMailbox?.email,
   });
 } catch (error) {
   logger.error(error?.message || String(error));
@@ -60,15 +61,14 @@ try {
 }
 
 const db = openDatabase(config.dbPath, {
-  defaultMailboxId:
-    args.mailbox || config.defaultMailboxId || config.mailboxId,
+  defaultMailboxEmail: selectedMailbox?.email || config.mailboxes[0].email,
 });
 const store = new Store(db);
 for (const mailbox of config.mailboxes) {
-  store.seedCategories(mailbox.id, mailbox.categories);
+  store.seedCategories(mailbox.email, mailbox.categories);
 }
 const storage = createStorage(config);
-storage.ensure(config.mailboxes.map((mailbox) => mailbox.id));
+storage.ensure(config.mailboxes.map((mailbox) => mailbox.email));
 
 let backfilled = 0;
 let failed = 0;
@@ -80,7 +80,7 @@ if (args.backfill) {
     );
   }
   for (const row of rows) {
-    if (!config.mailboxById.has(row.mailbox_id)) {
+    if (!config.mailboxByEmail.has(row.mailbox_id)) {
       logger.warn(`skipping ${row.id}: unknown mailbox ${row.mailbox_id}`);
       failed += 1;
       continue;

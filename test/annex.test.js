@@ -54,21 +54,21 @@ test('identical attachment content is stored once and survives until unreference
 
   for (const row of [first, second]) {
     const archived = await fetch(
-      `${base}/api/v1/mailboxes/treehole/emails/${row.id}/archive`,
+      `${base}/api/v1/mailboxes/treehole@example.com/emails/${row.id}/archive`,
       { method: 'POST' },
     );
     assert.equal(archived.status, 204);
   }
 
   const firstDelete = await fetch(
-    `${base}/api/v1/mailboxes/treehole/emails/${first.id}`,
+    `${base}/api/v1/mailboxes/treehole@example.com/emails/${first.id}`,
     { method: 'DELETE' },
   );
   assert.equal(firstDelete.status, 204);
   assert.equal(fs.existsSync(path.join(root, annexPath)), true);
 
   const secondDelete = await fetch(
-    `${base}/api/v1/mailboxes/treehole/emails/${second.id}`,
+    `${base}/api/v1/mailboxes/treehole@example.com/emails/${second.id}`,
     { method: 'DELETE' },
   );
   assert.equal(secondDelete.status, 204);

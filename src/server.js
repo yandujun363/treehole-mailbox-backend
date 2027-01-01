@@ -11,11 +11,11 @@ const config = loadConfig();
 ensureDataDirs(config);
 
 const db = openDatabase(config.dbPath, {
-  defaultMailboxId: config.defaultMailboxId || config.mailboxId,
+  defaultMailboxEmail: config.mailboxes[0].email,
 });
 const store = new Store(db);
 for (const mailbox of config.mailboxes) {
-  store.seedCategories(mailbox.id, mailbox.categories);
+  store.seedCategories(mailbox.email, mailbox.categories);
 }
 
 try {
@@ -26,7 +26,7 @@ try {
 }
 
 const storage = createStorage(config);
-storage.ensure(config.mailboxes.map((mailbox) => mailbox.id));
+storage.ensure(config.mailboxes.map((mailbox) => mailbox.email));
 
 const ingestor = new Ingestor({ config, store, storage, logger });
 await ingestor.recover();
@@ -38,7 +38,7 @@ server.listen(config.port, config.host, () => {
   logger.info(`treehole mailbox backend listening on http://${config.host}:${config.port}`);
   logger.info(`data dir: ${config.dataDir}`);
   logger.info(
-    `mailboxes: ${config.mailboxes.map((mailbox) => `${mailbox.id} (${mailbox.hash.slice(0, 12)}…)`).join(', ')}`,
+    `mailboxes: ${config.mailboxes.map((mailbox) => `${mailbox.email} (${mailbox.hash.slice(0, 12)}…)`).join(', ')}`,
   );
   logger.info(`annex URL prefix: ${config.annexUrlPrefix}`);
   if (!config.ingestToken) {

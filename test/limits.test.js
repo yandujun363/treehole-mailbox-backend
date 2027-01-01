@@ -54,10 +54,10 @@ async function ingestWithLimits(t, env, raw) {
   assert.equal(row.status, 'indexed');
 
   const detail = await fetch(
-    `${base}/api/v1/mailboxes/treehole/emails/${row.id}`,
+    `${base}/api/v1/mailboxes/treehole@example.com/emails/${row.id}`,
   ).then((res) => res.json());
   const storedRaw = await fetch(
-    `${base}/api/v1/mailboxes/treehole/emails/${row.id}/raw`,
+    `${base}/api/v1/mailboxes/treehole@example.com/emails/${row.id}/raw`,
   ).then((res) => res.text());
 
   return { root, config, row, detail, storedRaw };
