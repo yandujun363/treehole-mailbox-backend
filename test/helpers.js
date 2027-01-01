@@ -3,7 +3,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { loadConfig, ensureDataDirs } from '../src/config.js';
 import { openDatabase, Store } from '../src/db.js';
-import { Storage } from '../src/storage.js';
+import { createStorage } from '../src/storage.js';
 import { Ingestor } from '../src/ingestor.js';
 import { createApp } from '../src/app.js';
 
@@ -45,7 +45,7 @@ export async function startBackend(t, env = {}) {
   for (const mailbox of config.mailboxes) {
     store.seedCategories(mailbox.id, mailbox.categories);
   }
-  const storage = new Storage(config.dataDir);
+  const storage = createStorage(config);
   storage.ensure(config.mailboxes.map((mailbox) => mailbox.id));
   const ingestor = new Ingestor({
     config,

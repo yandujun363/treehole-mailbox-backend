@@ -1,7 +1,7 @@
 import http from 'node:http';
 import { loadConfig, ensureDataDirs } from './config.js';
 import { openDatabase, Store } from './db.js';
-import { Storage } from './storage.js';
+import { createStorage } from './storage.js';
 import { Ingestor } from './ingestor.js';
 import { createApp } from './app.js';
 import { migrateLegacyDataLayout } from './data-layout.js';
@@ -25,7 +25,7 @@ try {
   process.exit(1);
 }
 
-const storage = new Storage(config.dataDir);
+const storage = createStorage(config);
 storage.ensure(config.mailboxes.map((mailbox) => mailbox.id));
 
 const ingestor = new Ingestor({ config, store, storage, logger });

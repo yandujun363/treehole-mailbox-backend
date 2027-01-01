@@ -21,6 +21,22 @@ function nonNegativeNumber(value, fallback, min = 0) {
   return Number.isFinite(parsed) && parsed >= min ? parsed : fallback;
 }
 
+function parseMode(value, fallback) {
+  if (value == null || String(value).trim() === '') return fallback;
+  const text = String(value).trim();
+  let parsed;
+  if (/^0o[0-7]+$/i.test(text)) {
+    parsed = Number.parseInt(text.slice(2), 8);
+  } else if (/^[0-7]+$/.test(text)) {
+    parsed = Number.parseInt(text, 8);
+  } else {
+    parsed = Number(text);
+  }
+  return Number.isInteger(parsed) && parsed >= 0 && parsed <= 0o777
+    ? parsed
+    : fallback;
+}
+
 function normalizeMailbox(entry, fallbackCategories) {
   if (!entry || typeof entry !== 'object') {
     throw new Error('mailbox configuration entries must be objects');
@@ -156,6 +172,11 @@ export function loadConfig(env = process.env) {
     filesServePrefix: annexUrlPrefix.startsWith('/')
       ? annexUrlPrefix
       : null,
+    // Directory/file modes used for storage created by this process. The
+    // defaults keep data group-readable (e.g. for an nginx user in the same
+    // group) without making it world-readable.
+    storageDirMode: parseMode(env.TREEHOLE_STORAGE_DIR_MODE, 0o750),
+    storageFileMode: parseMode(env.TREEHOLE_STORAGE_FILE_MODE, 0o640),
     // Hard transport limit: larger POST bodies are rejected with 413.
     maxRawBytes: nonNegativeNumber(
       env.TREEHOLE_MAX_RAW_BYTES,

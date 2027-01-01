@@ -68,3 +68,27 @@ test('temp files are per-mailbox, content-addressed and removable', async (t) =>
   await storage.deleteTemp('a', hash);
   assert.equal(fs.existsSync(storage.tempPath('a', hash)), false);
 });
+
+test('new storage directories and files use group-readable modes by default', async (t) => {
+  const storage = new Storage(makeRoot(t));
+  storage.ensure(['life']);
+
+  assert.equal(fs.statSync(storage.annexRoot('life')).mode & 0o777, 0o750);
+  assert.equal(fs.statSync(storage.mailRoot('life')).mode & 0o777, 0o750);
+  assert.equal(fs.statSync(storage.tmpRoot('life')).mode & 0o777, 0o750);
+
+  const rel = storage.annexPathFor(
+    'life',
+    'tech',
+    Date.UTC(2026, 11, 30),
+    'b'.repeat(64),
+    'png',
+  );
+  await storage.writeRelative(rel, Buffer.from('image'));
+  assert.equal(fs.statSync(storage.resolveRelative(rel)).mode & 0o777, 0o640);
+  assert.equal(
+    fs.statSync(path.join(storage.root, mailboxHash('life'), 'annex', 'tech')).mode &
+      0o777,
+    0o750,
+  );
+});

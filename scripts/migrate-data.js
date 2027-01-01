@@ -10,7 +10,7 @@
  */
 import { loadConfig, ensureDataDirs } from '../src/config.js';
 import { openDatabase, Store } from '../src/db.js';
-import { Storage } from '../src/storage.js';
+import { createStorage } from '../src/storage.js';
 import { migrateLegacyDataLayout } from '../src/data-layout.js';
 import { ensureStoredView } from '../src/view.js';
 import { logger } from '../src/logger.js';
@@ -67,7 +67,7 @@ const store = new Store(db);
 for (const mailbox of config.mailboxes) {
   store.seedCategories(mailbox.id, mailbox.categories);
 }
-const storage = new Storage(config.dataDir);
+const storage = createStorage(config);
 storage.ensure(config.mailboxes.map((mailbox) => mailbox.id));
 
 let backfilled = 0;

@@ -152,6 +152,8 @@ CREATE UNIQUE INDEX idx_messages_content_category
 - `annex` 表和 `message_annex` 表记录文件与邮件的引用关系，多个邮件共享同一附件文件只存一份；
 - 删除邮件时只清理不再被任何邮件引用的 annex 文件；
 - 详情接口返回的附件带 `url`：`<TREEHOLE_ANNEX_URL_PREFIX>/<mailboxHash>/annex/...`；
+- 新建目录默认 `0750`、新建文件默认 `0640`（`TREEHOLE_STORAGE_DIR_MODE` / `TREEHOLE_STORAGE_FILE_MODE` 可调），组可读但不全局可读；
+- nginx 使用 alias 时，需要让 nginx 用户通过后端组或 ACL 读取 annex；具体命令见 [`DEPLOYMENT.md`](DEPLOYMENT.md)；
 - 默认 `/files` 由后端提供，也兼容 nginx：
 
 ```nginx

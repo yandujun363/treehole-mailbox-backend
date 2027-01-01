@@ -64,3 +64,13 @@ test('duplicate mailbox ids are rejected', () => {
     /duplicate mailbox id/,
   );
 });
+
+test('storage permission modes are parsed from env', (t) => {
+  const config = loadConfig({
+    TREEHOLE_DATA_DIR: makeRoot(t, 'config-modes-'),
+    TREEHOLE_STORAGE_DIR_MODE: '0755',
+    TREEHOLE_STORAGE_FILE_MODE: '0644',
+  });
+  assert.equal(config.storageDirMode, 0o755);
+  assert.equal(config.storageFileMode, 0o644);
+});

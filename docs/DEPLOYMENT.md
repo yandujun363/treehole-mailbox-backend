@@ -4,10 +4,10 @@
 
 示例假设：
 
-- 代码目录：`/opt/nodescript/treehole-mailbox-backend`
+- 代码目录：`/srv/treehole-mailbox-backend`
 - 运行用户：`nodeapp`
 - 后端监听：`127.0.0.1:8787`
-- 数据目录：`/opt/nodescript/treehole-mailbox-backend/data`
+- 数据目录：`/srv/treehole-mailbox-backend/data`
 - 内网域名：`<internal-host>`（通过 nginx 同时提供前端、`/api/` 和 `/files/`）
 - 公开域名：`<public-host>`（只放行投稿入口）
 
@@ -16,7 +16,7 @@
 ## 1. 安装
 
 ```bash
-cd /opt/nodescript/treehole-mailbox-backend
+cd /srv/treehole-mailbox-backend
 npm ci --omit=dev
 cp .env.example .env
 ```
@@ -41,8 +41,8 @@ openssl rand -hex 32
 文件权限：
 
 ```bash
-chown -R nodeapp:nodeapp /opt/nodescript/treehole-mailbox-backend
-chmod 600 /opt/nodescript/treehole-mailbox-backend/.env
+chown -R nodeapp:nodeapp /srv/treehole-mailbox-backend
+chmod 600 /srv/treehole-mailbox-backend/.env
 ```
 
 ### 多邮箱配置
@@ -69,7 +69,7 @@ TREEHOLE_MAILBOXES_FILE=./mailboxes.json
 `ecosystem.config.cjs` 使用 `node --env-file=.env` 读取配置：
 
 ```bash
-runuser -u nodeapp -- bash -lc 'cd /opt/nodescript/treehole-mailbox-backend && pm2 start ecosystem.config.cjs && pm2 save'
+runuser -u nodeapp -- bash -lc 'cd /srv/treehole-mailbox-backend && pm2 start ecosystem.config.cjs && pm2 save'
 ```
 
 只运行 **一个** Node 进程（`instances: 1`、`fork` 模式）。收稿队列在进程内存中，多实例之间不共享；进程崩溃时靠各自的 `tmp/` 恢复 `pending` 行。不要改成 PM2 cluster。
@@ -83,6 +83,8 @@ TREEHOLE_MAX_ATTACHMENTS=10
 TREEHOLE_MAX_ATTACHMENT_BYTES=5242880
 TREEHOLE_PARSE_TIMEOUT_MS=10000        # 解析 Worker 超时
 TREEHOLE_ANNEX_URL_PREFIX=/files       # annex 静态 URL 前缀
+TREEHOLE_STORAGE_DIR_MODE=0750         # 新建目录权限（组可读可执行）
+TREEHOLE_STORAGE_FILE_MODE=0640        # 新建文件权限（组可读）
 ```
 
 常用操作：
@@ -99,6 +101,36 @@ runuser -u nodeapp -- pm2 restart treehole-mailbox --update-env
 curl http://127.0.0.1:8787/api/v1/health
 ```
 
+### 文件权限与 nginx alias
+
+新建目录默认 `0750`、新建文件默认 `0640`，因此把 nginx 用户加入后端运行组即可读取 annex，而不需要把数据设成全局可读。
+
+组方式（推荐）：
+
+```bash
+usermod -aG <backend-group> <nginx-user>
+systemctl restart nginx
+
+# 从旧版本升级时修正已有数据的一次性权限
+find <data-dir> -type d -exec chmod 0750 {} +
+find <data-dir> -type f -exec chmod 0640 {} +
+```
+
+ACL 方式（只开放 annex）：
+
+```bash
+setfacl -m u:<nginx-user>:x <data-dir> <data-dir>/<mailbox_hash>
+setfacl -R -m u:<nginx-user>:rX <data-dir>/<mailbox_hash>/annex
+setfacl -R -d -m u:<nginx-user>:rX <data-dir>/<mailbox_hash>/annex
+```
+
+注意：
+
+- 新建数据使用默认权限；已有数据需要按上面命令修正一次；
+- 加入后端组后，nginx 用户同时能读取该组权限下的其他数据文件（包括 `.eml` 和 `tmp`）；只需要 annex 时使用 ACL；
+- `tmp/` 不需要开放给 nginx；
+- 修改用户组后需要重启 nginx，reload 不保证 master 进程获得新组。
+
 ## 3. 从旧版升级
 
 旧版布局是 `data/mail/...`。新版本是 `data/<mailbox_hash>/mail/...` 和
@@ -107,10 +139,10 @@ curl http://127.0.0.1:8787/api/v1/health
 升级步骤：
 
 ```bash
-cd /opt/nodescript/treehole-mailbox-backend
+cd /srv/treehole-mailbox-backend
 git pull
 npm ci --omit=dev
-runuser -u nodeapp -- bash -lc 'cd /opt/nodescript/treehole-mailbox-backend && npm run migrate:data'
+runuser -u nodeapp -- bash -lc 'cd /srv/treehole-mailbox-backend && npm run migrate:data'
 runuser -u nodeapp -- pm2 restart treehole-mailbox --update-env
 ```
 
@@ -118,7 +150,7 @@ runuser -u nodeapp -- pm2 restart treehole-mailbox --update-env
 - 多邮箱且没有默认邮箱时必须在迁移命令里显式指定：
 
 ```bash
-runuser -u nodeapp -- bash -lc 'cd /opt/nodescript/treehole-mailbox-backend && npm run migrate:data -- --mailbox <mailbox-id>'
+runuser -u nodeapp -- bash -lc 'cd /srv/treehole-mailbox-backend && npm run migrate:data -- --mailbox <mailbox-id>'
 ```
 
 - 迁移脚本会把旧邮件的 `view_json` 和 annex 文件回填（每封解析一次）；目录很大时可以先用 `--no-backfill` 只做目录与数据库迁移，之后再跑一次 `npm run migrate:data` 回填；
@@ -149,7 +181,7 @@ server {
 
     # 与 data/<mailbox_hash>/annex/... 一一对应。
     location /files/ {
-        alias /opt/nodescript/treehole-mailbox-backend/data/;
+        alias /srv/treehole-mailbox-backend/data/;
         add_header X-Content-Type-Options nosniff always;
         # annex 扩展名已避开 html/svg/js 等主动内容。
     }
@@ -231,11 +263,11 @@ curl -sk https://<public-host>/api/v1/health -H 'CF-Worker: <top-domain>'
 
 curl -sk -X POST https://<public-host>/api/v1/ingest \
   -H 'CF-Worker: <top-domain>'
-# 期望 400（缺少正文），而不是 404
+# 期望 401（未带 ingest token）；token 为空时是 400（缺少正文），而不是 404
 
 curl -sk -X POST https://<public-host>/api/v1/mailboxes/treehole/ingest \
   -H 'CF-Worker: <top-domain>'
-# 期望 400（缺少正文），而不是 404
+# 同样期望 401/400，而不是 404
 ```
 
 检查内网域名：

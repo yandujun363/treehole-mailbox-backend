@@ -18,12 +18,59 @@ function assertMailboxId(mailboxId) {
   }
 }
 
-async function writeAtomic(target, bytes) {
+function normalizeMode(value, fallback) {
+  return Number.isInteger(value) && value >= 0 && value <= 0o777
+    ? value
+    : fallback;
+}
+
+function ensureDirSync(dir, mode) {
+  const missing = [];
+  let current = path.resolve(dir);
+  while (!fs.existsSync(current)) {
+    missing.push(current);
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  for (const target of missing.reverse()) {
+    try {
+      fs.mkdirSync(target);
+    } catch (error) {
+      if (error?.code !== 'EEXIST') throw error;
+    }
+    fs.chmodSync(target, mode);
+  }
+}
+
+async function ensureDir(dir, mode) {
+  const missing = [];
+  let current = path.resolve(dir);
+  while (!fs.existsSync(current)) {
+    missing.push(current);
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  for (const target of missing.reverse()) {
+    try {
+      await fs.promises.mkdir(target);
+    } catch (error) {
+      if (error?.code !== 'EEXIST') throw error;
+    }
+    await fs.promises.chmod(target, mode);
+  }
+}
+
+async function writeAtomic(target, bytes, { dirMode, fileMode }) {
   const dir = path.dirname(target);
-  await fs.promises.mkdir(dir, { recursive: true });
+  await ensureDir(dir, dirMode);
   const nonce = `${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}`;
   const tmp = path.join(dir, `.${path.basename(target)}.${nonce}.tmp`);
-  await fs.promises.writeFile(tmp, bytes, { mode: 0o600 });
+  await fs.promises.writeFile(tmp, bytes, { mode: fileMode });
+  // writeFile's mode is still subject to umask; chmod makes the configured
+  // mode exact (and keeps group/ACL access predictable across servers).
+  await fs.promises.chmod(tmp, fileMode);
   await fs.promises.rename(tmp, target);
 }
 
@@ -46,10 +93,16 @@ function dateParts(timestampMs) {
  *
  * All paths stored in the database are relative to `root`, so the data
  * directory can be moved or mounted at a different location.
+ *
+ * Default modes are 0750 for directories and 0640 for files so a shared
+ * backend group (or ACLs) can grant an nginx user read access to annex files
+ * without making them world-readable.
  */
 export class Storage {
-  constructor(root) {
+  constructor(root, { dirMode = 0o750, fileMode = 0o640 } = {}) {
     this.root = path.resolve(root);
+    this.dirMode = normalizeMode(dirMode, 0o750);
+    this.fileMode = normalizeMode(fileMode, 0o640);
   }
 
   mailboxRoot(mailboxId) {
@@ -74,14 +127,14 @@ export class Storage {
    * @param {string[]} mailboxIds
    */
   ensure(mailboxIds = []) {
-    fs.mkdirSync(this.root, { recursive: true });
+    ensureDirSync(this.root, this.dirMode);
     for (const mailboxId of mailboxIds) {
       for (const dir of [
         this.mailRoot(mailboxId),
         this.annexRoot(mailboxId),
         this.tmpRoot(mailboxId),
       ]) {
-        fs.mkdirSync(dir, { recursive: true });
+        ensureDirSync(dir, this.dirMode);
       }
     }
   }
@@ -96,7 +149,7 @@ export class Storage {
   async writeTemp(mailboxId, rawHash, bytes) {
     this.ensure([mailboxId]);
     const target = this.tempPath(mailboxId, rawHash);
-    await writeAtomic(target, bytes);
+    await writeAtomic(target, bytes, this);
     return target;
   }
 
@@ -180,7 +233,7 @@ export class Storage {
 
   async writeRelative(relPath, bytes) {
     const abs = this.resolveRelative(relPath);
-    await writeAtomic(abs, bytes);
+    await writeAtomic(abs, bytes, this);
     return abs;
   }
 
@@ -188,4 +241,11 @@ export class Storage {
     const abs = this.resolveRelative(relPath);
     await fs.promises.rm(abs, { force: true });
   }
+}
+
+export function createStorage(config) {
+  return new Storage(config.dataDir, {
+    dirMode: config.storageDirMode,
+    fileMode: config.storageFileMode,
+  });
 }

@@ -7,7 +7,7 @@ import { loadConfig, ensureDataDirs } from '../src/config.js';
 import { mailboxHash } from '../src/hash.js';
 import { openDatabase, Store } from '../src/db.js';
 import { migrateLegacyDataLayout } from '../src/data-layout.js';
-import { Storage } from '../src/storage.js';
+import { createStorage } from '../src/storage.js';
 import { ensureStoredView } from '../src/view.js';
 import { makeRoot, rawAttachmentMessage, silentLogger } from './helpers.js';
 
@@ -124,7 +124,7 @@ test('legacy single-mailbox data dir and database are migrated', async (t) => {
 
   // A legacy row without view_json is backfilled on first read: parse once,
   // write annex files and persist the view.
-  const storage = new Storage(config.dataDir);
+  const storage = createStorage(config);
   storage.ensure(['treehole']);
   const view = await ensureStoredView(store.findById('legacy-id'), {
     config,

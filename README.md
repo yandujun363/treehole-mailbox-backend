@@ -155,6 +155,8 @@ TREEHOLE_MAILBOXES=[{"id":"treehole","email":"treehole@example.com"}]
 | `TREEHOLE_DOMAIN` | 由邮箱地址推导 | 单邮箱域名 |
 | `TREEHOLE_CATEGORIES` | `life,tech,uncategorized` | 分类白名单（逗号分隔），会自动补上 `uncategorized`；JSON 邮箱可用自己的 `categories` 覆盖 |
 | `TREEHOLE_ANNEX_URL_PREFIX` | `/files` | annex 静态 URL 前缀，形如 `/files/<mailbox_hash>/annex/...`；可写绝对 URL |
+| `TREEHOLE_STORAGE_DIR_MODE` | `0750` | 新建存储目录的权限；默认组可读可执行、其他用户无权限 |
+| `TREEHOLE_STORAGE_FILE_MODE` | `0640` | 新建存储文件的权限；默认组可读、其他用户无权限 |
 | `TREEHOLE_MAX_RAW_BYTES` | `26214400` | 收稿请求体硬上限，默认 25 MiB；超过返回 `413` |
 | `TREEHOLE_MAX_MAIL_BYTES` | `10485760` | 邮件总大小阈值；超过后丢弃全部附件，只保留正文 |
 | `TREEHOLE_MAX_ATTACHMENTS` | `10` | 附件数量上限；超过后丢弃全部附件 |
@@ -187,6 +189,7 @@ data/
 - 迁移时整体移动 `data/` 即可，修改 `TREEHOLE_DATA_DIR` 后路径仍然有效；
 - 读取时会校验路径必须是相对路径且不能越出数据根目录；
 - 多个邮件引用同一个附件文件时只存一份，删除邮件时通过引用计数决定是否清理 annex 文件。
+- 新建目录默认 `0750`、新建文件默认 `0640`；可以通过 `TREEHOLE_STORAGE_DIR_MODE` / `TREEHOLE_STORAGE_FILE_MODE` 调整。启动时只会为**新建**目录设置权限，已有目录和文件需要升级时自行修正一次。
 
 ### 旧版数据迁移
 
@@ -223,6 +226,34 @@ location /files/ {
 浏览器内联图片请求未必会带 `Authorization` 头，所以如果后端前面不是 nginx、又设置了 `TREEHOLE_READ_TOKEN`，生产环境通常需要让反向代理对 `/files/` 也注入令牌（或使用上面的 alias，并自行决定是否需要额外鉴权）。
 
 > alias 直出的附件不再经过后端的 read token；请把 `/files/` 放在与前端相同的访问控制之后。
+
+### 让 nginx 用户读取 annex
+
+默认权限是组可读，推荐做法是把 nginx 用户加入后端运行用户的组（例如 `nodeapp`）：
+
+```bash
+usermod -aG <backend-group> <nginx-user>
+systemctl restart nginx
+
+# 升级已有数据时修正一次权限；新建文件会按默认模式创建
+find <data-dir> -type d -exec chmod 0750 {} +
+find <data-dir> -type f -exec chmod 0640 {} +
+```
+
+需要更细粒度、只开放 annex 时，可以用 ACL（文件系统和 nginx 用户需支持 ACL）：
+
+```bash
+setfacl -m u:<nginx-user>:x <data-dir> <data-dir>/<mailbox_hash>
+setfacl -R -m u:<nginx-user>:rX <data-dir>/<mailbox_hash>/annex
+setfacl -R -d -m u:<nginx-user>:rX <data-dir>/<mailbox_hash>/annex
+```
+
+注意：
+
+- 加入后端组后，nginx 用户也能读取该组权限下的其他数据文件（包括原始 `.eml` / `tmp`）；不希望在进程层面开放这些时，使用 ACL 或独立的只读副本；
+- ACL 只对当前 `<mailbox_hash>` 生效，新增邮箱后需要重新设置；
+- `tmp/` 不需要开放给 nginx；
+- 修改组后需要重启 nginx，单纯 reload 不保证 master 进程获得新的附加组。
 
 ## 去重
 
